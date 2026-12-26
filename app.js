@@ -1,15 +1,11 @@
-// D365 : une musique, une photo et une humeur par jour. Tout est d'abord écrit sur l'appareil, puis synchronisé.
+// D365 : une musique, une photo et une note par jour. Tout est d'abord écrit sur l'appareil, puis synchronisé.
 const API = 'https://d365-api.jamagnaudet2.workers.dev';
-const HUMEURS = [
-  ['radieux', 'Radieux', '#f5cb3d'], ['joyeux', 'Joyeux', '#f59a5b'], ['amoureux', 'Amour', '#f3a0bd'], ['calme', 'Calme', '#93cba4'],
-  ['reveur', 'Rêveur', '#bfaeea'], ['triste', 'Triste', '#86ade3'], ['fatigue', 'Fatigué', '#b4b2ab'], ['tendu', 'Tendu', '#ea7362'],
-].map(([id, nom, c]) => ({ id, nom, c }));
 // Note : du rouge (1) au vert (10)
 const NOTES = ['#e8574a', '#ee7048', '#f28a47', '#f5a548', '#f7c04b', '#e9cc4e', '#cbcb55', '#a5c65b', '#7cbf60', '#4fb665'];
 const $ = s => document.querySelector(s), vue = $('#vue'), son = $('#lecteur');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt()};`);
 const lien = u => /^https:\/\//.test(u || '') ? esc(u) : '';
-const couleur = id => HUMEURS.find(h => h.id === id)?.c;
+const couleur = n => NOTES[n - 1];
 const mini = u => /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(u || '') ? u : '';
 
 /* ---- Dates (toujours à l'heure locale) ---- */
@@ -31,8 +27,8 @@ const lire = (t, k) => db(t, 'readonly', s => s.get(k)), ecrire = (t, k, v) => d
 const ls = { get: k => { try { return localStorage.getItem('d365-' + k); } catch { return null; } }, set: (k, v) => { try { v == null ? localStorage.removeItem('d365-' + k) : localStorage.setItem('d365-' + k, v); } catch {} } };
 
 /* ---- État ---- */
-const jours = new Map();   // jour -> { maj, musique, photo:{id,mini}, humeur, note, attente }
-let ecran = 'jour', jour = auj(), annee = +jour.slice(0, 4), mode = ls.get('mode') || 'couleurs', dernier = auj();
+const jours = new Map();   // jour -> { maj, musique, photo:{id,mini}, note, attente }
+let ecran = 'jour', jour = auj(), annee = +jour.slice(0, 4), mode = ls.get('mode') || 'notes', dernier = auj();
 let etatSync = ls.get('mdp') ? 'Synchronisation…' : '', tempsMsg;
 const dire = t => { $('#message').textContent = t; clearTimeout(tempsMsg); tempsMsg = setTimeout(() => $('#message').textContent = '', 3500); };
 
@@ -130,28 +126,26 @@ async function chercher(q) {
 
 /* ---- Écrans ---- */
 function vueJour() {
-  const e = jours.get(jour) || {}, m = e.musique, a = +jour.slice(0, 4), h = HUMEURS.find(x => x.id === e.humeur);
+  const e = jours.get(jour) || {}, m = e.musique, a = +jour.slice(0, 4);
   return `<div class="tete"><button data-saut="-1" aria-label="Jour précédent">←</button><h1>${long(jour)}</h1><button data-saut="1" aria-label="Jour suivant" ${jour >= auj() ? 'disabled' : ''}>→</button></div>
   <div class="numero"><b>${rang(jour)}</b><span>/${total(a)}</span></div>
   ${e.photo ? `<div class="photo"><img src="${mini(e.photo.mini)}" data-id="${esc(e.photo.id)}" alt="Photo du jour"></div><div class="outils"><button data-photo>Changer la photo</button><button data-sans="photo">Retirer</button></div>` : '<button class="photo vide" data-photo>Ajouter la photo du jour</button>'}
   <div class="bloc">${m ? `<div class="musique titre">${pochette(m)}${infos(m)}${boutonLire(m)}</div><div class="outils">${lien(m.lien) ? `<a class="lien" style="line-height:44px" href="${lien(m.lien)}" target="_blank" rel="noopener">Apple Music</a>` : ''}<button data-musique>Changer</button><button data-sans="musique">Retirer</button></div>` : '<button class="vide-musique" data-musique>Choisir la musique du jour</button>'}</div>
-  <h2>Humeur <em>${h ? h.nom : ''}</em></h2><div class="humeurs">${HUMEURS.map(x => `<button style="--c:${x.c}" data-humeur="${x.id}" aria-pressed="${x.id === e.humeur}">${x.nom}</button>`).join('')}</div>
-  <h2>Comment ça va ? ${e.note ? `<em class="valeur" style="--c:${NOTES[e.note - 1]}">${e.note}/10</em>` : ''}</h2><div class="notes">${Array.from({ length: 10 }, (_, i) => `<button style="--c:${NOTES[i]}" data-note="${i + 1}" class="${i < e.note ? 'plein' : ''}" aria-pressed="${i + 1 === e.note}" aria-label="${i + 1} sur 10">${i + 1}</button>`).join('')}</div>`;
+  <h2>Comment ça va ? ${e.note ? `<em class="valeur">${e.note}/10</em>` : ''}</h2><div class="notes">${Array.from({ length: 10 }, (_, i) => `<button style="--c:${NOTES[i]}" data-note="${i + 1}" class="${i < e.note ? 'plein' : ''}" aria-pressed="${i + 1 === e.note}" aria-label="${i + 1} sur 10">${i + 1}</button>`).join('')}</div>`;
 }
-const rempli = e => e && (e.musique || e.photo || e.humeur || e.note);
+const rempli = e => e && (e.musique || e.photo || e.note);
 function vueAnnee() {
   const liste = [...jours].filter(([j, e]) => +j.slice(0, 4) === annee && rempli(e)).sort((a, b) => a[0] < b[0] ? 1 : -1), notes = liste.map(x => x[1].note).filter(Boolean);
-  const compte = {}; liste.forEach(([, e]) => e.humeur && (compte[e.humeur] = (compte[e.humeur] || 0) + 1)); const top = Object.entries(compte).sort((a, b) => b[1] - a[1])[0];
-  const n = liste.length, bilan = n ? [`${n} jour${n > 1 ? 's' : ''} sur ${total(annee)}`, notes.length && `moyenne ${(notes.reduce((a, b) => a + b, 0) / notes.length).toFixed(1).replace('.', ',')}/10`, top && `surtout ${HUMEURS.find(h => h.id === top[0])?.nom.toLowerCase()}`].filter(Boolean).join(', ') : 'Aucun jour rempli pour cette année.';
+  const n = liste.length, bilan = n ? [`${n} jour${n > 1 ? 's' : ''} sur ${total(annee)}`, notes.length && `moyenne ${(notes.reduce((a, b) => a + b, 0) / notes.length).toFixed(1).replace('.', ',')}/10`].filter(Boolean).join(', ') : 'Aucun jour rempli pour cette année.';
   let cases = [...'JFMAMJJASOND'].map(m => `<span>${m}</span>`).join('');
   for (let d = 1; d <= 31; d++) for (let m = 0; m < 12; m++) {
     const x = new Date(annee, m, d, 12); if (x.getMonth() !== m) { cases += '<i></i>'; continue; }
-    const j = iso(x), e = jours.get(j) || {}, im = mode === 'photos' ? mini(e.photo?.mini) : mode === 'pochettes' ? lien(e.musique?.pochette) : '', c = mode === 'couleurs' && couleur(e.humeur);
+    const j = iso(x), e = jours.get(j) || {}, im = mode === 'photos' ? mini(e.photo?.mini) : mode === 'pochettes' ? lien(e.musique?.pochette) : '', c = mode === 'notes' && couleur(e.note);
     cases += `<button data-jour="${j}" class="${j === auj() ? 'auj' : ''}" style="${c ? `--c:${c}` : im ? `background-image:url('${im}')` : ''}" aria-label="${date(j).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' })}" ${j > auj() ? 'disabled' : ''}></button>`;
   }
   const sons = liste.filter(x => x[1].musique);
   return `<div class="an"><h1>${annee}</h1><button data-an="-1" aria-label="Année précédente">←</button><button data-an="1" aria-label="Année suivante" ${annee >= +auj().slice(0, 4) ? 'disabled' : ''}>→</button></div><p class="bilan">${bilan}</p>
-  <div class="choix">${['couleurs', 'photos', 'pochettes'].map(x => `<button data-mode="${x}" aria-pressed="${x === mode}">${x[0].toUpperCase() + x.slice(1)}</button>`).join('')}</div><div class="mosaique">${cases}</div>
+  <div class="choix">${['notes', 'photos', 'pochettes'].map(x => `<button data-mode="${x}" aria-pressed="${x === mode}">${x[0].toUpperCase() + x.slice(1)}</button>`).join('')}</div><div class="mosaique">${cases}</div>
   ${sons.length ? `<h2>Bande-son <em>${sons.length} titre${sons.length > 1 ? 's' : ''}</em></h2><div class="liste">${sons.map(([j, e]) => `<button class="titre" data-jour="${j}">${pochette(e.musique)}${infos(e.musique)}<time>${date(j).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })}</time></button>`).join('')}</div>` : ''}`;
 }
 function vueReglages() {
@@ -159,12 +153,12 @@ function vueReglages() {
   <h2>Sauvegarde</h2><p>Un fichier avec tes journées et les photos présentes sur cet appareil.</p><div class="rang"><button class="btn clair" data-exporter>Exporter</button><button class="btn clair" data-importer>Importer</button></div></div>`;
 }
 function dessiner() {
-  const foc = document.activeElement?.closest?.('#vue [data-humeur],#vue [data-note]')?.dataset;
+  const foc = document.activeElement?.closest?.('#vue [data-note]')?.dataset;
   if (ecran === 'reglages' && $('#connexion input')?.value) return;   // ne pas effacer une saisie
   vue.innerHTML = ecran === 'jour' ? vueJour() : ecran === 'annee' ? vueAnnee() : vueReglages();
-  const c = ecran === 'jour' && couleur(jours.get(jour)?.humeur) || '#d9dde3'; document.documentElement.style.setProperty('--fond', c); $('meta[name=theme-color]').content = c;
+  const c = ecran === 'jour' && couleur(jours.get(jour)?.note) || '#d9dde3'; document.documentElement.style.setProperty('--fond', c); $('meta[name=theme-color]').content = c;
   document.querySelectorAll('nav button').forEach(b => b.toggleAttribute('aria-current', b.dataset.vue === ecran));
-  if (foc) vue.querySelector(foc.humeur ? `[data-humeur="${foc.humeur}"]` : `[data-note="${foc.note}"]`)?.focus({ preventScroll: true });
+  if (foc) vue.querySelector(`[data-note="${foc.note}"]`)?.focus({ preventScroll: true });
   majLecture(); const p = ecran === 'jour' && jours.get(jour)?.photo; if (p) montrerPhoto(p.id);
 }
 const aller = (e, j) => { ecran = e; if (j) jour = j; son.pause(); dessiner(); scrollTo(0, 0); };
@@ -196,7 +190,6 @@ document.addEventListener('click', ev => {
   else if (d.jour) aller('jour', d.jour);
   else if (d.an) { annee += +d.an; dessiner(); }
   else if (d.mode) { mode = d.mode; ls.set('mode', mode); dessiner(); }
-  else if (d.humeur) noter(jour, { humeur: jours.get(jour)?.humeur === d.humeur ? null : d.humeur });
   else if (d.note) noter(jour, { note: jours.get(jour)?.note === +d.note ? null : +d.note });
   else if ('photo' in d) { $('#fichier').dataset.jour = jour; $('#fichier').click(); }
   else if (d.sans) { if (d.sans === 'musique') son.pause(); noter(jour, { [d.sans]: null }); }

@@ -1,6 +1,6 @@
 # D365
 
-Une musique, une photo et une humeur pour chaque jour de l'année.
+Une musique, une photo et une note pour chaque jour de l'année.
 
 ## Mise en ligne
 
