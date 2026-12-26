@@ -4,6 +4,8 @@ const HUMEURS = [
   ['radieux', 'Radieux', '#f5cb3d'], ['joyeux', 'Joyeux', '#f59a5b'], ['amoureux', 'Amour', '#f3a0bd'], ['calme', 'Calme', '#93cba4'],
   ['reveur', 'Rêveur', '#bfaeea'], ['triste', 'Triste', '#86ade3'], ['fatigue', 'Fatigué', '#b4b2ab'], ['tendu', 'Tendu', '#ea7362'],
 ].map(([id, nom, c]) => ({ id, nom, c }));
+// Note : du rouge (1) au vert (10)
+const NOTES = ['#e8574a', '#ee7048', '#f28a47', '#f5a548', '#f7c04b', '#e9cc4e', '#cbcb55', '#a5c65b', '#7cbf60', '#4fb665'];
 const $ = s => document.querySelector(s), vue = $('#vue'), son = $('#lecteur');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt()};`);
 const lien = u => /^https:\/\//.test(u || '') ? esc(u) : '';
@@ -134,7 +136,7 @@ function vueJour() {
   ${e.photo ? `<div class="photo"><img src="${mini(e.photo.mini)}" data-id="${esc(e.photo.id)}" alt="Photo du jour"></div><div class="outils"><button data-photo>Changer la photo</button><button data-sans="photo">Retirer</button></div>` : '<button class="photo vide" data-photo>Ajouter la photo du jour</button>'}
   <div class="bloc">${m ? `<div class="musique titre">${pochette(m)}${infos(m)}${boutonLire(m)}</div><div class="outils">${lien(m.lien) ? `<a class="lien" style="line-height:44px" href="${lien(m.lien)}" target="_blank" rel="noopener">Apple Music</a>` : ''}<button data-musique>Changer</button><button data-sans="musique">Retirer</button></div>` : '<button class="vide-musique" data-musique>Choisir la musique du jour</button>'}</div>
   <h2>Humeur <em>${h ? h.nom : ''}</em></h2><div class="humeurs">${HUMEURS.map(x => `<button style="--c:${x.c}" data-humeur="${x.id}" aria-pressed="${x.id === e.humeur}">${x.nom}</button>`).join('')}</div>
-  <h2>Comment ça va ? <em>${e.note ? e.note + '/10' : ''}</em></h2><div class="notes">${Array.from({ length: 10 }, (_, i) => `<button data-note="${i + 1}" class="${i < e.note ? 'plein' : ''}" aria-pressed="${i + 1 === e.note}" aria-label="${i + 1} sur 10">${i + 1}</button>`).join('')}</div>`;
+  <h2>Comment ça va ? ${e.note ? `<em class="valeur" style="--c:${NOTES[e.note - 1]}">${e.note}/10</em>` : ''}</h2><div class="notes">${Array.from({ length: 10 }, (_, i) => `<button style="--c:${NOTES[i]}" data-note="${i + 1}" class="${i < e.note ? 'plein' : ''}" aria-pressed="${i + 1 === e.note}" aria-label="${i + 1} sur 10">${i + 1}</button>`).join('')}</div>`;
 }
 const rempli = e => e && (e.musique || e.photo || e.humeur || e.note);
 function vueAnnee() {
