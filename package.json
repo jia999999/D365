@@ -1,0 +1,1 @@
+{"name":"d365","private":true,"type":"module","scripts":{"deploy":"wrangler deploy","test":"node --no-warnings --test backend/test/worker.test.mjs"},"devDependencies":{"wrangler":"^4.45.0"}}

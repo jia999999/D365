@@ -1,0 +1,232 @@
+// D365 : une musique, une photo et une humeur par jour. Tout est d'abord écrit sur l'appareil, puis synchronisé.
+const API = 'https://d365-api.jamagnaudet2.workers.dev';
+const HUMEURS = [
+  ['radieux', 'Radieux', '#f5cb3d'], ['joyeux', 'Joyeux', '#f59a5b'], ['amoureux', 'Amour', '#f3a0bd'], ['calme', 'Calme', '#93cba4'],
+  ['reveur', 'Rêveur', '#bfaeea'], ['triste', 'Triste', '#86ade3'], ['fatigue', 'Fatigué', '#b4b2ab'], ['tendu', 'Tendu', '#ea7362'],
+].map(([id, nom, c]) => ({ id, nom, c }));
+const $ = s => document.querySelector(s), vue = $('#vue'), son = $('#lecteur');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt()};`);
+const lien = u => /^https:\/\//.test(u || '') ? esc(u) : '';
+const couleur = id => HUMEURS.find(h => h.id === id)?.c;
+const mini = u => /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(u || '') ? u : '';
+
+/* ---- Dates (toujours à l'heure locale) ---- */
+const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const date = j => { const [a, m, d] = j.split('-').map(Number); return new Date(a, m - 1, d, 12); };
+const auj = () => iso(new Date()), plus = (j, n) => { const d = date(j); d.setDate(d.getDate() + n); return iso(d); };
+const rang = j => { const d = date(j); return Math.round((Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) - Date.UTC(d.getFullYear(), 0, 0)) / 864e5); };
+const total = a => new Date(a, 1, 29).getMonth() === 1 ? 366 : 365;
+const long = j => date(j).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+
+/* ---- Stockage sur l'appareil ---- */
+const base = new Promise((ok, ko) => {
+  const r = indexedDB.open('d365', 1);
+  r.onupgradeneeded = () => { r.result.createObjectStore('jours'); r.result.createObjectStore('photos'); };
+  r.onsuccess = () => ok(r.result); r.onerror = () => ko(r.error);
+});
+const db = async (table, mode, f) => { const b = await base; return new Promise((ok, ko) => { const t = b.transaction(table, mode), r = f(t.objectStore(table)); t.oncomplete = () => ok(r?.result); t.onerror = t.onabort = () => ko(t.error); }); };
+const lire = (t, k) => db(t, 'readonly', s => s.get(k)), ecrire = (t, k, v) => db(t, 'readwrite', s => s.put(v, k)), effacer = (t, k) => db(t, 'readwrite', s => s.delete(k));
+const ls = { get: k => { try { return localStorage.getItem('d365-' + k); } catch { return null; } }, set: (k, v) => { try { v == null ? localStorage.removeItem('d365-' + k) : localStorage.setItem('d365-' + k, v); } catch {} } };
+
+/* ---- État ---- */
+const jours = new Map();   // jour -> { maj, musique, photo:{id,mini}, humeur, note, attente }
+let ecran = 'jour', jour = auj(), annee = +jour.slice(0, 4), mode = ls.get('mode') || 'couleurs', dernier = auj();
+let etatSync = ls.get('mdp') ? 'Synchronisation…' : '', tempsMsg;
+const dire = t => { $('#message').textContent = t; clearTimeout(tempsMsg); tempsMsg = setTimeout(() => $('#message').textContent = '', 3500); };
+
+async function noter(j, champs) {
+  const avant = jours.get(j) || {}, e = { ...avant, ...champs, maj: Math.max(Date.now(), (avant.maj || 0) + 1), attente: true };
+  jours.set(j, e); dessiner();
+  try { await ecrire('jours', j, e); if (avant.photo && avant.photo.id !== e.photo?.id) await effacer('photos', avant.photo.id); }
+  catch { dire('Impossible d’enregistrer : la mémoire de l’appareil est peut-être pleine.'); return; }
+  clearTimeout(noter.t); noter.t = setTimeout(synchro, 800);
+}
+
+/* ---- Synchro ---- */
+async function appel(chemin, o = {}) {
+  const r = await fetch(API + '/api/' + chemin, { ...o, headers: { Authorization: 'Bearer ' + encodeURIComponent(ls.get('mdp') || '') } });
+  if (!r.ok) { const e = new Error((await r.json().catch(() => ({}))).erreur || 'Erreur ' + r.status); e.code = r.status; throw e; }
+  return r;
+}
+let enCours = null, encore = false;
+function synchro() { if (enCours) { encore = true; return enCours; } return enCours = faireSynchro().finally(() => { enCours = null; if (encore) { encore = false; synchro(); } }); }
+async function envoyerPhoto(j, id) {
+  const p = await lire('photos', id); if (!p) return false;
+  await appel(`photos/${id}?jour=${j}`, { method: 'PUT', body: p }); return true;
+}
+async function faireSynchro() {
+  if (!ls.get('mdp')) return;
+  try {
+    let change = false;
+    for (let suite = true; suite;) {
+      const r = await (await appel('jours?depuis=' + (ls.get('seq') || 0))).json(); suite = r.suite;
+      for (const x of r.jours) {
+        const ici = jours.get(x.jour);
+        if (!ici || x.data.maj > ici.maj) { jours.set(x.jour, x.data); await ecrire('jours', x.jour, x.data); if (ici?.photo && ici.photo.id !== x.data.photo?.id) await effacer('photos', ici.photo.id); change = true; }
+        ls.set('seq', x.seq);
+      }
+    }
+    for (const [j, e] of [...jours]) if (e.attente) {
+      const { attente, ...data } = e, put = () => appel('jours/' + j, { method: 'PUT', body: JSON.stringify(data) });
+      let r;
+      try { r = await (await put()).json(); }
+      catch (x) { if (x.code !== 422) throw x; if (!await envoyerPhoto(j, e.photo.id)) throw new Error('Une photo manque sur cet appareil'); r = await (await put()).json(); }
+      // refusée : un autre appareil a écrit entre-temps, on relit
+      if (!r.ok) encore = true;
+      if (jours.get(j).maj === e.maj) { jours.set(j, data); await ecrire('jours', j, data); }
+    }
+    etatSync = 'Synchronisé à ' + new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+    if (change) dessiner();
+  } catch (e) { etatSync = e.code ? e.message : 'Hors connexion : tout est gardé sur cet appareil.'; }
+  const s = $('#etat-sync'); if (s) s.textContent = etatSync;
+}
+
+/* ---- Photo ---- */
+const jpeg = (img, max, q) => { const k = Math.min(1, max / Math.max(img.width, img.height)), c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0, c.width, c.height); return [c, q]; };
+async function ajouterPhoto(f, j) {
+  let u;
+  try {
+    u = URL.createObjectURL(f); const img = new Image(); img.src = u; await img.decode();
+    const [g, q] = jpeg(img, 1500, .8), blob = await new Promise(r => g.toBlob(r, 'image/jpeg', q));
+    // miniature carrée pour la mosaïque
+    const m = document.createElement('canvas'), c = Math.min(img.width, img.height); m.width = m.height = 96; m.getContext('2d').drawImage(img, (img.width - c) / 2, (img.height - c) / 2, c, c, 0, 0, 96, 96);
+    const id = [...crypto.getRandomValues(new Uint8Array(12))].map(x => x.toString(16).padStart(2, '0')).join('');
+    await ecrire('photos', id, await blob.arrayBuffer());
+    await noter(j, { photo: { id, mini: m.toDataURL('image/jpeg', .7) } });
+  } catch { dire('Cette image ne peut pas être lue. Essaie en JPEG ou PNG.'); } finally { if (u) URL.revokeObjectURL(u); }
+}
+let urlPhoto = { id: null, u: null };
+async function montrerPhoto(id) {
+  const pose = () => { const i = vue.querySelector('.photo img'); if (i && i.dataset.id === id) i.src = urlPhoto.u; };
+  if (urlPhoto.id === id) return pose();
+  let p = await lire('photos', id);
+  if (!p && ls.get('mdp')) try { p = await (await appel('photos/' + id)).arrayBuffer(); await ecrire('photos', id, p); } catch {}
+  if (!p || jours.get(jour)?.photo?.id !== id) return;
+  if (urlPhoto.u) URL.revokeObjectURL(urlPhoto.u);
+  urlPhoto = { id, u: URL.createObjectURL(new Blob([p], { type: 'image/jpeg' })) }; pose();
+}
+
+/* ---- Musique ---- */
+const LIRE = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 2l14 8-14 8z"/></svg>', PAUSE = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 2h5v16H3zM12 2h5v16h-5z"/></svg>';
+const boutonLire = m => lien(m.extrait) ? `<button class="lire" data-extrait="${lien(m.extrait)}" aria-label="Écouter un extrait">${LIRE}</button>` : '<span></span>';
+function majLecture() { document.querySelectorAll('[data-extrait]').forEach(b => { const on = !son.paused && son.src === b.dataset.extrait; b.innerHTML = on ? PAUSE : LIRE; b.setAttribute('aria-label', on ? 'Arrêter l’extrait' : 'Écouter un extrait'); }); }
+['play', 'pause', 'ended'].forEach(e => son.addEventListener(e, majLecture));
+const infos = m => `<span><strong>${esc(m.titre)}</strong><small>${esc(m.artiste)}</small></span>`;
+const pochette = m => `<img src="${lien(m.pochette)}" alt="" loading="lazy">`;
+let tour = 0, trouves = [], tempsRech;
+async function chercher(q) {
+  const n = ++tour, zone = $('#resultats'); if (q.trim().length < 2) { trouves = []; zone.innerHTML = ''; return; }
+  zone.textContent = 'Recherche…';
+  let r;
+  try { const x = await fetch('https://itunes.apple.com/search?' + new URLSearchParams({ term: q, country: 'FR', media: 'music', entity: 'song', limit: 20, explicit: 'Yes' })); if (!x.ok) throw 0; r = await x.json(); }
+  catch { try { r = await (await appel('musique?q=' + encodeURIComponent(q))).json(); } catch {} }
+  if (n !== tour) return;
+  if (!r) { zone.textContent = navigator.onLine ? 'Apple ne répond pas pour le moment. Réessaie dans une minute.' : 'Pas de connexion internet.'; return; }
+  trouves = (r.results || []).filter(x => x.trackName).map(x => ({ id: x.trackId, titre: x.trackName, artiste: x.artistName, album: x.collectionName, pochette: (x.artworkUrl100 || '').replace('100x100', '200x200'), extrait: x.previewUrl, lien: x.trackViewUrl }));
+  zone.innerHTML = trouves.length ? trouves.map((m, i) => `<div class="ligne"><button class="titre" data-choisir="${i}">${pochette(m)}${infos(m)}</button>${boutonLire(m)}</div>`).join('') : 'Aucun titre trouvé.';
+}
+
+/* ---- Écrans ---- */
+function vueJour() {
+  const e = jours.get(jour) || {}, m = e.musique, a = +jour.slice(0, 4), h = HUMEURS.find(x => x.id === e.humeur);
+  return `<div class="tete"><button data-saut="-1" aria-label="Jour précédent">←</button><h1>${long(jour)}</h1><button data-saut="1" aria-label="Jour suivant" ${jour >= auj() ? 'disabled' : ''}>→</button></div>
+  <div class="numero"><b>${rang(jour)}</b><span>/${total(a)}</span></div>
+  ${e.photo ? `<div class="photo"><img src="${mini(e.photo.mini)}" data-id="${esc(e.photo.id)}" alt="Photo du jour"></div><div class="outils"><button data-photo>Changer la photo</button><button data-sans="photo">Retirer</button></div>` : '<button class="photo vide" data-photo>Ajouter la photo du jour</button>'}
+  <div class="bloc">${m ? `<div class="musique titre">${pochette(m)}${infos(m)}${boutonLire(m)}</div><div class="outils">${lien(m.lien) ? `<a class="lien" style="line-height:44px" href="${lien(m.lien)}" target="_blank" rel="noopener">Apple Music</a>` : ''}<button data-musique>Changer</button><button data-sans="musique">Retirer</button></div>` : '<button class="vide-musique" data-musique>Choisir la musique du jour</button>'}</div>
+  <h2>Humeur <em>${h ? h.nom : ''}</em></h2><div class="humeurs">${HUMEURS.map(x => `<button style="--c:${x.c}" data-humeur="${x.id}" aria-pressed="${x.id === e.humeur}">${x.nom}</button>`).join('')}</div>
+  <h2>Comment ça va ? <em>${e.note ? e.note + '/10' : ''}</em></h2><div class="notes">${Array.from({ length: 10 }, (_, i) => `<button data-note="${i + 1}" class="${i < e.note ? 'plein' : ''}" aria-pressed="${i + 1 === e.note}" aria-label="${i + 1} sur 10">${i + 1}</button>`).join('')}</div>`;
+}
+const rempli = e => e && (e.musique || e.photo || e.humeur || e.note);
+function vueAnnee() {
+  const liste = [...jours].filter(([j, e]) => +j.slice(0, 4) === annee && rempli(e)).sort((a, b) => a[0] < b[0] ? 1 : -1), notes = liste.map(x => x[1].note).filter(Boolean);
+  const compte = {}; liste.forEach(([, e]) => e.humeur && (compte[e.humeur] = (compte[e.humeur] || 0) + 1)); const top = Object.entries(compte).sort((a, b) => b[1] - a[1])[0];
+  const n = liste.length, bilan = n ? [`${n} jour${n > 1 ? 's' : ''} sur ${total(annee)}`, notes.length && `moyenne ${(notes.reduce((a, b) => a + b, 0) / notes.length).toFixed(1).replace('.', ',')}/10`, top && `surtout ${HUMEURS.find(h => h.id === top[0])?.nom.toLowerCase()}`].filter(Boolean).join(', ') : 'Aucun jour rempli pour cette année.';
+  let cases = [...'JFMAMJJASOND'].map(m => `<span>${m}</span>`).join('');
+  for (let d = 1; d <= 31; d++) for (let m = 0; m < 12; m++) {
+    const x = new Date(annee, m, d, 12); if (x.getMonth() !== m) { cases += '<i></i>'; continue; }
+    const j = iso(x), e = jours.get(j) || {}, im = mode === 'photos' ? mini(e.photo?.mini) : mode === 'pochettes' ? lien(e.musique?.pochette) : '', c = mode === 'couleurs' && couleur(e.humeur);
+    cases += `<button data-jour="${j}" class="${j === auj() ? 'auj' : ''}" style="${c ? `--c:${c}` : im ? `background-image:url('${im}')` : ''}" aria-label="${date(j).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' })}" ${j > auj() ? 'disabled' : ''}></button>`;
+  }
+  const sons = liste.filter(x => x[1].musique);
+  return `<div class="an"><h1>${annee}</h1><button data-an="-1" aria-label="Année précédente">←</button><button data-an="1" aria-label="Année suivante" ${annee >= +auj().slice(0, 4) ? 'disabled' : ''}>→</button></div><p class="bilan">${bilan}</p>
+  <div class="choix">${['couleurs', 'photos', 'pochettes'].map(x => `<button data-mode="${x}" aria-pressed="${x === mode}">${x[0].toUpperCase() + x.slice(1)}</button>`).join('')}</div><div class="mosaique">${cases}</div>
+  ${sons.length ? `<h2>Bande-son <em>${sons.length} titre${sons.length > 1 ? 's' : ''}</em></h2><div class="liste">${sons.map(([j, e]) => `<button class="titre" data-jour="${j}">${pochette(e.musique)}${infos(e.musique)}<time>${date(j).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })}</time></button>`).join('')}</div>` : ''}`;
+}
+function vueReglages() {
+  return `<div class="reg"><h1 class="grand">Réglages</h1><h2>Synchronisation</h2>${ls.get('mdp') ? `<p id="etat-sync">${esc(etatSync)}</p><div class="rang"><button class="btn" data-sync>Synchroniser</button><button class="btn clair" data-oublier>Déconnecter cet appareil</button></div>` : `<p id="etat-sync">${esc(etatSync || 'Entre le même mot de passe sur chaque appareil pour retrouver ton journal partout.')}</p><form id="connexion"><label>Mot de passe<input class="champ" type="password" name="mdp" autocomplete="current-password" required></label><button class="btn">Connecter</button></form>`}
+  <h2>Sauvegarde</h2><p>Un fichier avec tes journées et les photos présentes sur cet appareil.</p><div class="rang"><button class="btn clair" data-exporter>Exporter</button><button class="btn clair" data-importer>Importer</button></div></div>`;
+}
+function dessiner() {
+  const foc = document.activeElement?.closest?.('#vue [data-humeur],#vue [data-note]')?.dataset;
+  if (ecran === 'reglages' && $('#connexion input')?.value) return;   // ne pas effacer une saisie
+  vue.innerHTML = ecran === 'jour' ? vueJour() : ecran === 'annee' ? vueAnnee() : vueReglages();
+  const c = ecran === 'jour' && couleur(jours.get(jour)?.humeur) || '#d9dde3'; document.documentElement.style.setProperty('--fond', c); $('meta[name=theme-color]').content = c;
+  document.querySelectorAll('nav button').forEach(b => b.toggleAttribute('aria-current', b.dataset.vue === ecran));
+  if (foc) vue.querySelector(foc.humeur ? `[data-humeur="${foc.humeur}"]` : `[data-note="${foc.note}"]`)?.focus({ preventScroll: true });
+  majLecture(); const p = ecran === 'jour' && jours.get(jour)?.photo; if (p) montrerPhoto(p.id);
+}
+const aller = (e, j) => { ecran = e; if (j) jour = j; son.pause(); dessiner(); scrollTo(0, 0); };
+
+/* ---- Sauvegarde ---- */
+const b64 = b => new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result.split(',')[1]); f.readAsDataURL(new Blob([b])); });
+async function exporter() {
+  const photos = {}; for (const [, e] of jours) if (e.photo) { const p = await lire('photos', e.photo.id); if (p) photos[e.photo.id] = await b64(p); }
+  const f = new File([JSON.stringify({ d365: 1, jours: Object.fromEntries(jours), photos })], `D365-${auj()}.json`, { type: 'application/json' });
+  if (navigator.canShare?.({ files: [f] }) && matchMedia('(pointer:coarse)').matches) try { return await navigator.share({ files: [f] }); } catch (e) { if (e.name === 'AbortError') return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+async function importer(f) {
+  try {
+    const d = JSON.parse(await f.text()); if (d.d365 !== 1) throw 0; let n = 0;
+    for (const [j, e] of Object.entries(d.jours)) if (/^\d{4}-\d\d-\d\d$/.test(j) && e.maj > (jours.get(j)?.maj || 0)) {
+      const p = e.photo && d.photos[e.photo.id]; if (p) await ecrire('photos', e.photo.id, Uint8Array.from(atob(p), c => c.charCodeAt()).buffer);
+      const x = { ...e, attente: true }; jours.set(j, x); await ecrire('jours', j, x); n++;
+    }
+    dessiner(); dire(n ? `${n} jour${n > 1 ? 's' : ''} importé${n > 1 ? 's' : ''}.` : 'Rien de plus récent dans ce fichier.'); synchro();
+  } catch { dire('Ce fichier n’est pas une sauvegarde D365.'); }
+}
+
+/* ---- Actions ---- */
+document.addEventListener('click', ev => {
+  const b = ev.target.closest('button'); if (!b) return; const d = b.dataset;
+  if (d.vue) { if (d.vue === 'jour') jour = auj(); aller(d.vue); }
+  else if (d.saut) { const j = plus(jour, +d.saut); if (j <= auj()) aller('jour', j); }
+  else if (d.jour) aller('jour', d.jour);
+  else if (d.an) { annee += +d.an; dessiner(); }
+  else if (d.mode) { mode = d.mode; ls.set('mode', mode); dessiner(); }
+  else if (d.humeur) noter(jour, { humeur: jours.get(jour)?.humeur === d.humeur ? null : d.humeur });
+  else if (d.note) noter(jour, { note: jours.get(jour)?.note === +d.note ? null : +d.note });
+  else if ('photo' in d) { $('#fichier').dataset.jour = jour; $('#fichier').click(); }
+  else if (d.sans) { if (d.sans === 'musique') son.pause(); noter(jour, { [d.sans]: null }); }
+  else if ('musique' in d) { son.pause(); $('#recherche').showModal(); $('#q').focus(); $('#q').select(); }
+  else if (d.extrait) { if (!son.paused && son.src === d.extrait) son.pause(); else { son.src = d.extrait; son.play().catch(() => dire('Extrait indisponible.')); } }
+  else if (d.choisir) { noter(jour, { musique: trouves[d.choisir] }); $('#recherche').close(); }
+  else if (b.id === 'fermer') $('#recherche').close();
+  else if ('sync' in d) { etatSync = 'Synchronisation…'; dessiner(); synchro(); }
+  else if ('oublier' in d) { ls.set('mdp', null); ls.set('seq', null); etatSync = ''; dessiner(); }
+  else if ('exporter' in d) exporter();
+  else if ('importer' in d) $('#import').click();
+});
+$('#recherche').addEventListener('close', () => son.pause());
+$('#q').addEventListener('input', () => { clearTimeout(tempsRech); tempsRech = setTimeout(() => chercher($('#q').value), 600); });
+$('#form-rech').addEventListener('submit', e => { e.preventDefault(); clearTimeout(tempsRech); chercher($('#q').value); $('#q').blur(); });
+$('#fichier').addEventListener('change', e => { const f = e.target.files[0]; if (f) ajouterPhoto(f, e.target.dataset.jour); e.target.value = ''; });
+$('#import').addEventListener('change', e => { const f = e.target.files[0]; if (f) importer(f); e.target.value = ''; });
+document.addEventListener('submit', async e => {
+  if (e.target.id !== 'connexion') return; e.preventDefault();
+  const i = e.target.mdp; ls.set('mdp', i.value.trim()); ls.set('seq', null);
+  try { await appel('jours?depuis=999999999'); }
+  catch (x) { ls.set('mdp', null); $('#etat-sync').textContent = x.code ? x.message : 'Le serveur ne répond pas. Vérifie ta connexion, ou que l’API est bien déployée.'; return; }
+  i.value = ''; etatSync = 'Synchronisation…';
+  // tout ce que cet appareil contient déjà part aussi
+  for (const [j, x] of jours) if (!x.attente) { const y = { ...x, attente: true }; jours.set(j, y); await ecrire('jours', j, y); }
+  navigator.storage?.persist?.(); dessiner(); synchro();
+});
+// Au retour dans l'app : nouveau jour si minuit est passé, puis synchro
+document.addEventListener('visibilitychange', () => { if (document.hidden) return; if (dernier !== auj()) { if (jour === dernier) jour = auj(); annee = +jour.slice(0, 4); dernier = auj(); dessiner(); } synchro(); });
+addEventListener('online', synchro);
+
+try { const b = await base; await new Promise((ok, ko) => { const r = b.transaction('jours').objectStore('jours').openCursor(); r.onsuccess = () => { const c = r.result; if (!c) return ok(); jours.set(c.key, c.value); c.continue(); }; r.onerror = ko; }); }
+catch { dire('Le stockage est bloqué : désactive la navigation privée.'); }
+dessiner(); synchro();
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>D365</title>
+<meta name="description" content="Une musique, une photo, une humeur par jour.">
+<meta name="theme-color" content="#d9dde3">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="D365">
+<meta name="referrer" content="no-referrer">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="vue"></main>
+<nav id="nav" aria-label="Navigation">
+  <button data-vue="jour">Jour</button><button data-vue="annee">Année</button><button data-vue="reglages">Réglages</button>
+</nav>
+<dialog id="recherche" aria-label="Choisir une musique">
+  <form id="form-rech"><input id="q" type="search" placeholder="Titre ou artiste" autocomplete="off" enterkeyhint="search" aria-label="Titre ou artiste"><button type="button" id="fermer">Fermer</button></form>
+  <div id="resultats" aria-live="polite"></div>
+</dialog>
+<input id="fichier" type="file" accept="image/*" hidden>
+<input id="import" type="file" accept="application/json,.json" hidden>
+<div id="message" role="status"></div>
+<audio id="lecteur" preload="none"></audio>
+<script type="module" src="app.js"></script>
+</body>
+</html>

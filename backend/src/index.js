@@ -1,0 +1,91 @@
+// Synchro de D365, protégée par mot de passe.
+// GET /api/jours?depuis=N        -> { jours: [{ jour, seq, data }], suite }
+// PUT /api/jours/2026-12-26      -> { ok } | { ok:false } si une version plus récente existe | 422 si la photo manque
+// GET|PUT /api/photos/<id>       -> image JPEG (PUT ?jour=2026-12-26)
+// GET /api/musique?q=            -> relais de la recherche iTunes, si le navigateur ne peut pas l'appeler
+const PHOTO_MAX = 1_500_000, JOUR_MAX = 40_000, ESSAIS = 10, PAUSE = 15 * 60, PAGE = 100;
+const hash = async t => new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)));
+async function allowed(request, env) {
+  const h = request.headers.get('Authorization') || '';
+  if (!h.startsWith('Bearer ')) return false;
+  let mdp; try { mdp = decodeURIComponent(h.slice(7)); } catch { return false; }
+  const [a, b] = await Promise.all([hash(mdp), hash(env.MOT_DE_PASSE)]);
+  let d = 0; for (let i = 0; i < a.length; i++) d |= a[i] ^ b[i];
+  return d === 0;
+}
+let ready;
+const schema = env => ready ||= env.DB.batch([
+  env.DB.prepare('CREATE TABLE IF NOT EXISTS jours (jour TEXT PRIMARY KEY, maj INTEGER NOT NULL, seq INTEGER NOT NULL, photo TEXT, data TEXT NOT NULL)'),
+  env.DB.prepare('CREATE INDEX IF NOT EXISTS jours_seq ON jours (seq)'),
+  env.DB.prepare('CREATE TABLE IF NOT EXISTS photos (id TEXT PRIMARY KEY, jour TEXT NOT NULL, data BLOB NOT NULL)'),
+  env.DB.prepare('CREATE INDEX IF NOT EXISTS photos_jour ON photos (jour)'),
+  env.DB.prepare('CREATE TABLE IF NOT EXISTS essais (qui TEXT PRIMARY KEY, n INTEGER NOT NULL, debut INTEGER NOT NULL)'),
+]).catch(e => { ready = null; throw e; });
+// L'adresse est gardée sous forme d'empreinte, jamais en clair
+const who = async (request, env) => [...(await hash((request.headers.get('CF-Connecting-IP') || '?') + '|' + env.MOT_DE_PASSE)).slice(0, 12)].map(x => x.toString(16).padStart(2, '0')).join('');
+const vraiJour = j => /^\d{4}-\d\d-\d\d$/.test(j) && !isNaN(Date.parse(j)) && new Date(j).toISOString().slice(0, 10) === j;
+const ID = /^[a-z0-9-]{8,40}$/;
+
+export default {
+  async fetch(request, env) {
+    const origin = request.headers.get('Origin'), ok = origin && String(env.ORIGINES || '').split(',').map(s => s.trim()).includes(origin);
+    const head = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', Vary: 'Origin', ...(ok ? { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'GET, PUT', 'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Max-Age': '86400' } : {}) };
+    const out = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { ...head, 'Content-Type': 'application/json; charset=utf-8' } });
+    if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: head });
+    const url = new URL(request.url), [, api, quoi, cle] = url.pathname.split('/');
+    if (api !== 'api' || !['jours', 'photos', 'musique'].includes(quoi)) return out({ erreur: 'Introuvable' }, 404);
+    if (!env.MOT_DE_PASSE) return out({ erreur: 'Le secret MOT_DE_PASSE n’est pas défini' }, 500);
+    if (!request.headers.get('Authorization')) return out({ erreur: 'Mot de passe refusé' }, 401);
+    try {
+      await schema(env);
+      const qui = await who(request, env), now = Math.floor(Date.now() / 1000);
+      const e = await env.DB.prepare('SELECT n, debut FROM essais WHERE qui = ?').bind(qui).first(), recent = e && now - e.debut < PAUSE;
+      if (recent && e.n >= ESSAIS) return out({ erreur: 'Trop d’essais, réessaie dans 15 minutes' }, 429);
+      if (!await allowed(request, env)) {
+        await env.DB.prepare('INSERT INTO essais (qui, n, debut) VALUES (?1, 1, ?2) ON CONFLICT(qui) DO UPDATE SET n = ?3, debut = ?4').bind(qui, now, recent ? e.n + 1 : 1, recent ? e.debut : now).run();
+        return out({ erreur: 'Mot de passe refusé' }, 401);
+      }
+      if (e) await env.DB.prepare('DELETE FROM essais WHERE qui = ?').bind(qui).run();
+      const get = request.method === 'GET', put = request.method === 'PUT';
+
+      if (quoi === 'musique' && get) {
+        const q = (url.searchParams.get('q') || '').slice(0, 120); if (!q) return out({ results: [] });
+        const r = await fetch('https://itunes.apple.com/search?' + new URLSearchParams({ term: q, country: 'FR', media: 'music', entity: 'song', limit: '20', explicit: 'Yes' }));
+        return r.ok ? out(await r.json()) : out({ erreur: 'Apple ne répond pas' }, 502);
+      }
+      if (quoi === 'jours' && get && !cle) {
+        const depuis = Math.max(0, parseInt(url.searchParams.get('depuis')) || 0);
+        const r = await env.DB.prepare('SELECT jour, seq, data FROM jours WHERE seq > ? ORDER BY seq LIMIT ?').bind(depuis, PAGE).all();
+        return out({ jours: r.results.map(x => ({ jour: x.jour, seq: x.seq, data: JSON.parse(x.data) })), suite: r.results.length === PAGE });
+      }
+      if (quoi === 'jours' && put && vraiJour(cle)) {
+        const text = await request.text(); if (text.length > JOUR_MAX) return out({ erreur: 'Données trop volumineuses' }, 413);
+        let d; try { d = JSON.parse(text); } catch { return out({ erreur: 'Données illisibles' }, 400); }
+        if (!d || !Number.isSafeInteger(d.maj) || d.maj <= 0 || (d.photo && !ID.test(d.photo.id))) return out({ erreur: 'Données invalides' }, 400);
+        if (d.maj > Date.now() + 86400000) return out({ erreur: 'L’heure de l’appareil est fausse' }, 400);
+        const photo = d.photo?.id || null;
+        if (photo && !await env.DB.prepare('SELECT 1 AS x FROM photos WHERE id = ?').bind(photo).first()) return out({ erreur: 'Photo manquante' }, 422);
+        const w = await env.DB.prepare('INSERT INTO jours (jour, maj, seq, photo, data) VALUES (?1, ?2, (SELECT COALESCE(MAX(seq), 0) + 1 FROM jours), ?3, ?4) ON CONFLICT(jour) DO UPDATE SET maj = excluded.maj, seq = excluded.seq, photo = excluded.photo, data = excluded.data WHERE excluded.maj > jours.maj').bind(cle, d.maj, photo, JSON.stringify(d)).run();
+        // les photos que cette journée n'utilise plus
+        await env.DB.prepare('DELETE FROM photos WHERE jour = ?1 AND id NOT IN (SELECT photo FROM jours WHERE jour = ?1 AND photo IS NOT NULL)').bind(cle).run();
+        return out({ ok: !!w.meta.changes });
+      }
+      if (quoi === 'photos' && ID.test(cle || '')) {
+        if (get) {
+          const r = await env.DB.prepare('SELECT data FROM photos WHERE id = ?').bind(cle).first();
+          return r ? new Response(new Uint8Array(r.data), { headers: { ...head, 'Content-Type': 'image/jpeg' } }) : out({ erreur: 'Introuvable' }, 404);
+        }
+        const jour = url.searchParams.get('jour');
+        if (put && vraiJour(jour || '')) {
+          if (+request.headers.get('Content-Length') > PHOTO_MAX) return out({ erreur: 'Photo trop lourde' }, 413);
+          const b = await request.arrayBuffer(), o = new Uint8Array(b);
+          if (b.byteLength > PHOTO_MAX) return out({ erreur: 'Photo trop lourde' }, 413);
+          if (o[0] !== 0xFF || o[1] !== 0xD8) return out({ erreur: 'Image invalide' }, 400);
+          await env.DB.prepare('INSERT OR IGNORE INTO photos (id, jour, data) VALUES (?, ?, ?)').bind(cle, jour, b).run();
+          return out({ ok: true });
+        }
+      }
+      return out({ erreur: 'Requête refusée' }, 400);
+    } catch (e) { console.error(e); return out({ erreur: 'Erreur de la base' }, 500); }
+  },
+};
