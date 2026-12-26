@@ -31,3 +31,21 @@ test('mot de passe : refus, blocage, origine', async () => {
   const r = await api.fetch(new Request('https://x/api/jours', { method: 'OPTIONS', headers: { Origin: 'https://b.fr' } }), env);
   assert.equal(r.headers.get('Access-Control-Allow-Origin'), null);
 });
+test('notification : 21h à Paris, signature valide, appareils disparus retirés', async () => {
+  const N = (adresse, action) => go('/api/notif', { method: 'PUT', body: JSON.stringify({ adresse, action }) });
+  const { cle } = await (await go('/api/notif')).json(); assert.equal((await (await go('/api/notif')).json()).cle, cle);
+  assert.equal((await N('https://exemple.fr/x', 'activer')).status, 400);
+  assert.equal((await N('https://web.push.apple.com/a', 'activer')).status, 200); await N('https://fcm.googleapis.com/b', 'activer');
+  const vrai = globalThis.fetch; let envois = [];
+  globalThis.fetch = async (u, o) => { envois.push([u, o]); return new Response(null, { status: u.endsWith('/b') ? 410 : 201 }); };
+  try {
+    const cron = d => api.scheduled({ scheduledTime: Date.parse(d) }, env);
+    await cron('2026-12-26T19:00:00Z'); await cron('2026-07-14T20:00:00Z'); assert.equal(envois.length, 0);
+    await cron('2026-12-26T20:00:00Z'); assert.equal(envois.length, 2);
+    const [, t, k] = envois[0][1].headers.Authorization.match(/^vapid t=(.+), k=(.+)$/), [h, p, s] = t.split('.'), d = x => Buffer.from(x, 'base64url');
+    const pub = await crypto.subtle.importKey('raw', d(k), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
+    assert.ok(await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, pub, d(s), Buffer.from(h + '.' + p)));
+    assert.equal(k, cle); assert.equal(JSON.parse(d(p)).aud, 'https://web.push.apple.com');
+    envois = []; await cron('2026-07-14T19:00:00Z'); assert.deepEqual(envois.map(x => x[0]), ['https://web.push.apple.com/a']);
+  } finally { globalThis.fetch = vrai; }
+});

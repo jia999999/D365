@@ -12,6 +12,10 @@ Une musique, une photo, une note et quelques mots pour chaque jour de l'année.
 Sans l'étape 2, l'app fonctionne sur un seul appareil. Le dépôt ne contient aucune donnée personnelle.
 Si une même journée est modifiée sur deux appareils, la modification la plus récente gagne.
 
+## Notification
+
+« C'est l'heure », chaque jour à 21h (heure de Paris), à activer dans *Réglages* sur chaque appareil. Le texte est dans `sw.js`, l'heure dans `wrangler.toml` et `backend/src/notif.js`. Sur iPhone : iOS 16.4 ou plus, avec l'app ajoutée à l'écran d'accueil.
+
 ## Tests
 
     npm test

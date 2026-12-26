@@ -149,8 +149,17 @@ function vueAnnee() {
   <div class="choix">${['notes', 'photos', 'pochettes'].map(x => `<button data-mode="${x}" aria-pressed="${x === mode}">${x[0].toUpperCase() + x.slice(1)}</button>`).join('')}</div><div class="mosaique">${cases}</div>
   ${sons.length ? `<h2>Bande-son <em>${sons.length} titre${sons.length > 1 ? 's' : ''}</em></h2><div class="liste">${sons.map(([j, e]) => `<button class="titre" data-jour="${j}">${pochette(e.musique)}${infos(e.musique)}<time>${date(j).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })}</time></button>`).join('')}</div>` : ''}`;
 }
+function vueNotif() {
+  const ios = /iPhone|iPad/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (!('Notification' in window && 'PushManager' in window && 'serviceWorker' in navigator)) return `<p>${ios ? 'Sur iPhone, ajoute d’abord D365 à l’écran d’accueil (Partager, puis Sur l’écran d’accueil) et ouvre l’app depuis son icône.' : 'Ce navigateur ne permet pas les notifications.'}</p>`;
+  if (!ls.get('mdp')) return '<p>« C’est l’heure », chaque jour à 21h. Connecte d’abord la synchronisation : c’est elle qui envoie la notification.</p>';
+  if (Notification.permission === 'denied') return '<p>Les notifications de D365 sont bloquées. Autorise-les dans les réglages de ton appareil.</p>';
+  return ls.get('notif') ? '<p>« C’est l’heure », chaque jour à 21h sur cet appareil.</p><div class="rang"><button class="btn" data-notif="essai">Envoyer un essai</button><button class="btn clair" data-notif="retirer">Désactiver</button></div>'
+    : '<p>« C’est l’heure », chaque jour à 21h, heure de Paris.</p><button class="btn" data-notif="activer">Activer</button>';
+}
 function vueReglages() {
   return `<div class="reg"><h1 class="grand">Réglages</h1><h2>Synchronisation</h2>${ls.get('mdp') ? `<p id="etat-sync">${esc(etatSync)}</p><div class="rang"><button class="btn" data-sync>Synchroniser</button><button class="btn clair" data-oublier>Déconnecter cet appareil</button></div>` : `<p id="etat-sync">${esc(etatSync || 'Entre le même mot de passe sur chaque appareil pour retrouver ton journal partout.')}</p><form id="connexion"><label>Mot de passe<input class="champ" type="password" name="mdp" autocomplete="current-password" required></label><button class="btn">Connecter</button></form>`}
+  <h2>Notification</h2>${vueNotif()}
   <h2>Sauvegarde</h2><p>Un fichier avec tes journées et les photos présentes sur cet appareil.</p><div class="rang"><button class="btn clair" data-exporter>Exporter</button><button class="btn clair" data-importer>Importer</button></div></div>`;
 }
 function dessiner() {
@@ -164,6 +173,29 @@ function dessiner() {
 }
 const hauteur = t => { if (t) { t.style.height = 'auto'; t.style.height = t.scrollHeight + 2 + 'px'; } };
 const aller = (e, j) => { ecran = e; if (j) jour = j; son.pause(); dessiner(); scrollTo(0, 0); };
+
+/* ---- Notification de 21h ---- */
+const direNotif = (adresse, action) => appel('notif', { method: 'PUT', body: JSON.stringify({ adresse, action }) });
+async function abonner() {
+  const { cle } = await (await appel('notif')).json(), k = Uint8Array.from(atob(cle.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt());
+  const pm = (await navigator.serviceWorker.ready).pushManager, o = { userVisibleOnly: true, applicationServerKey: k };
+  let a; try { a = await pm.subscribe(o); } catch (e) { const vieux = await pm.getSubscription(); if (!vieux) throw e; await vieux.unsubscribe(); a = await pm.subscribe(o); }   // clé changée
+  await direNotif(a.endpoint, 'activer'); return a;
+}
+async function desabonner() {
+  const a = await (await navigator.serviceWorker.ready).pushManager.getSubscription(); ls.set('notif', null);
+  if (a) { await direNotif(a.endpoint, 'retirer').catch(() => {}); await a.unsubscribe(); }
+}
+async function notif(action) {
+  try {
+    if (action === 'activer') {
+      if (await Notification.requestPermission() !== 'granted') { dessiner(); return dire('Notifications non autorisées.'); }
+      await abonner(); ls.set('notif', 1); dire('C’est activé, à 21h chaque jour.');
+    } else if (action === 'essai') { await direNotif((await abonner()).endpoint, 'essai'); dire('Essai envoyé.'); }
+    else { await desabonner(); dire('Notification désactivée.'); }
+  } catch (e) { console.error(e); dire(e.code >= 400 ? e.message : 'Impossible pour le moment. Vérifie ta connexion et réessaie.'); }
+  dessiner();
+}
 
 /* ---- Sauvegarde ---- */
 const b64 = b => new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result.split(',')[1]); f.readAsDataURL(new Blob([b])); });
@@ -200,7 +232,8 @@ document.addEventListener('click', ev => {
   else if (d.choisir) { noter(jour, { musique: trouves[d.choisir] }); $('#recherche').close(); }
   else if (b.id === 'fermer') $('#recherche').close();
   else if ('sync' in d) { etatSync = 'Synchronisation…'; dessiner(); synchro(); }
-  else if ('oublier' in d) { ls.set('mdp', null); ls.set('seq', null); etatSync = ''; dessiner(); }
+  else if (d.notif) { b.disabled = true; notif(d.notif); }
+  else if ('oublier' in d) (async () => { if (ls.get('notif')) await desabonner().catch(() => {}); ls.set('mdp', null); ls.set('seq', null); etatSync = ''; dessiner(); })();
   else if ('exporter' in d) exporter();
   else if ('importer' in d) $('#import').click();
 });
@@ -229,4 +262,8 @@ addEventListener('online', synchro);
 try { const b = await base; await new Promise((ok, ko) => { const r = b.transaction('jours').objectStore('jours').openCursor(); r.onsuccess = () => { const c = r.result; if (!c) return ok(); jours.set(c.key, c.value); c.continue(); }; r.onerror = ko; }); }
 catch { dire('Le stockage est bloqué : désactive la navigation privée.'); }
 dessiner(); synchro();
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
+if ('serviceWorker' in navigator && isSecureContext) {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+  navigator.serviceWorker.addEventListener('message', e => { if (e.data === 'aujourdhui') { $('#recherche').close(); aller('jour', auj()); } });
+  if (ls.get('notif') && ls.get('mdp') && Notification.permission === 'granted') abonner().catch(() => {});   // l'adresse de l'appareil peut changer
+}

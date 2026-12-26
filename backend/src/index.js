@@ -3,6 +3,8 @@
 // PUT /api/jours/2026-12-26      -> { ok } | { ok:false } si une version plus récente existe | 422 si la photo manque
 // GET|PUT /api/photos/<id>       -> image JPEG (PUT ?jour=2026-12-26)
 // GET /api/musique?q=            -> relais de la recherche iTunes, si le navigateur ne peut pas l'appeler
+// GET /api/notif -> { cle }     PUT /api/notif { adresse, action: 'activer' | 'retirer' | 'essai' }
+import { adresseOk, cles, envoyer, rappel } from './notif.js';
 const PHOTO_MAX = 1_500_000, JOUR_MAX = 40_000, ESSAIS = 10, PAUSE = 15 * 60, PAGE = 100;
 const hash = async t => new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)));
 async function allowed(request, env) {
@@ -20,6 +22,8 @@ const schema = env => ready ||= env.DB.batch([
   env.DB.prepare('CREATE TABLE IF NOT EXISTS photos (id TEXT PRIMARY KEY, jour TEXT NOT NULL, data BLOB NOT NULL)'),
   env.DB.prepare('CREATE INDEX IF NOT EXISTS photos_jour ON photos (jour)'),
   env.DB.prepare('CREATE TABLE IF NOT EXISTS essais (qui TEXT PRIMARY KEY, n INTEGER NOT NULL, debut INTEGER NOT NULL)'),
+  env.DB.prepare('CREATE TABLE IF NOT EXISTS reglages (nom TEXT PRIMARY KEY, valeur TEXT NOT NULL)'),
+  env.DB.prepare('CREATE TABLE IF NOT EXISTS abonnes (adresse TEXT PRIMARY KEY)'),
 ]).catch(e => { ready = null; throw e; });
 // L'adresse est gardée sous forme d'empreinte, jamais en clair
 const who = async (request, env) => [...(await hash((request.headers.get('CF-Connecting-IP') || '?') + '|' + env.MOT_DE_PASSE)).slice(0, 12)].map(x => x.toString(16).padStart(2, '0')).join('');
@@ -27,13 +31,14 @@ const vraiJour = j => /^\d{4}-\d\d-\d\d$/.test(j) && !isNaN(Date.parse(j)) && ne
 const ID = /^[a-z0-9-]{8,40}$/;
 
 export default {
+  async scheduled(event, env) { await schema(env); await rappel(env, event.scheduledTime); },
   async fetch(request, env) {
     const origin = request.headers.get('Origin'), ok = origin && String(env.ORIGINES || '').split(',').map(s => s.trim()).includes(origin);
     const head = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', Vary: 'Origin', ...(ok ? { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'GET, PUT', 'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Max-Age': '86400' } : {}) };
     const out = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { ...head, 'Content-Type': 'application/json; charset=utf-8' } });
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: head });
     const url = new URL(request.url), [, api, quoi, cle] = url.pathname.split('/');
-    if (api !== 'api' || !['jours', 'photos', 'musique'].includes(quoi)) return out({ erreur: 'Introuvable' }, 404);
+    if (api !== 'api' || !['jours', 'photos', 'musique', 'notif'].includes(quoi)) return out({ erreur: 'Introuvable' }, 404);
     if (!env.MOT_DE_PASSE) return out({ erreur: 'Le secret MOT_DE_PASSE n’est pas défini' }, 500);
     if (!request.headers.get('Authorization')) return out({ erreur: 'Mot de passe refusé' }, 401);
     try {
@@ -52,6 +57,16 @@ export default {
         const q = (url.searchParams.get('q') || '').slice(0, 120); if (!q) return out({ results: [] });
         const r = await fetch('https://itunes.apple.com/search?' + new URLSearchParams({ term: q, country: 'FR', media: 'music', entity: 'song', limit: '20', explicit: 'Yes' }));
         return r.ok ? out(await r.json()) : out({ erreur: 'Apple ne répond pas' }, 502);
+      }
+      if (quoi === 'notif' && get) return out({ cle: (await cles(env)).pub });
+      if (quoi === 'notif' && put) {
+        const b = await request.json().catch(() => null);
+        if (!b || typeof b.adresse !== 'string' || !adresseOk(b.adresse)) return out({ erreur: 'Adresse de notification refusée' }, 400);
+        if (b.action === 'essai') return await envoyer(env, b.adresse) ? out({ ok: true }) : out({ erreur: 'La notification n’est pas partie' }, 502);
+        if (b.action === 'activer') await env.DB.prepare('INSERT OR IGNORE INTO abonnes (adresse) VALUES (?)').bind(b.adresse).run();
+        else if (b.action === 'retirer') await env.DB.prepare('DELETE FROM abonnes WHERE adresse = ?').bind(b.adresse).run();
+        else return out({ erreur: 'Requête refusée' }, 400);
+        return out({ ok: true });
       }
       if (quoi === 'jours' && get && !cle) {
         const depuis = Math.max(0, parseInt(url.searchParams.get('depuis')) || 0);

@@ -12,3 +12,7 @@ database_name = "d365"
 # Seul ce site peut utiliser la base
 ORIGINES = "https://jia999999.github.io"
 # Le mot de passe n'est pas ici : secret MOT_DE_PASSE dans Cloudflare
+
+# Notification de 21h à Paris : 19h UTC en été, 20h UTC en hiver (le Worker choisit la bonne)
+[triggers]
+crons = ["0 19,20 * * *"]
