@@ -35,7 +35,7 @@ h2 { font-size:17px; font-weight:600; margin:26px 0 10px; display:flex; justify-
 .notes button[aria-pressed=true] { box-shadow:inset 0 0 0 3px var(--encre); }
 h2 .valeur { background:rgba(255,255,255,.55); color:var(--encre); font-weight:700; padding:1px 10px; border-radius:20px; }
 #texte { display:block; width:100%; min-height:120px; padding:12px 14px; border:0; border-radius:var(--r); background:rgba(255,255,255,.55); color:inherit; font:inherit; resize:none; overflow:hidden; } #texte::placeholder { color:var(--doux); }
-body:has(#texte:focus) nav { display:none; }   /* laisse la place au clavier */
+@media (pointer:coarse) { body:has(#texte:focus) nav { display:none; } }   /* laisse la place au clavier du téléphone */
 
 /* Année */
 .an { display:grid; grid-template-columns:1fr 44px 44px; align-items:center; } .an h1 { font-size:64px; line-height:1; font-weight:800; letter-spacing:-.05em; font-variant-numeric:tabular-nums; } .an button { height:44px; font-size:24px; } .an button:disabled { opacity:.25; }
