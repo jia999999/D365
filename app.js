@@ -1,4 +1,4 @@
-// D365 : une musique, une photo et une note par jour. Tout est d'abord écrit sur l'appareil, puis synchronisé.
+// D365 : une musique, une photo, une note et quelques mots par jour. Tout est d'abord écrit sur l'appareil, puis synchronisé.
 const API = 'https://d365-api.jamagnaudet2.workers.dev';
 // Note : du rouge (1) au vert (10)
 const NOTES = ['#e8574a', '#ee7048', '#f28a47', '#f5a548', '#f7c04b', '#e9cc4e', '#cbcb55', '#a5c65b', '#7cbf60', '#4fb665'];
@@ -27,14 +27,14 @@ const lire = (t, k) => db(t, 'readonly', s => s.get(k)), ecrire = (t, k, v) => d
 const ls = { get: k => { try { return localStorage.getItem('d365-' + k); } catch { return null; } }, set: (k, v) => { try { v == null ? localStorage.removeItem('d365-' + k) : localStorage.setItem('d365-' + k, v); } catch {} } };
 
 /* ---- État ---- */
-const jours = new Map();   // jour -> { maj, musique, photo:{id,mini}, note, attente }
+const jours = new Map();   // jour -> { maj, musique, photo:{id,mini}, note, texte, attente }
 let ecran = 'jour', jour = auj(), annee = +jour.slice(0, 4), mode = ls.get('mode') || 'notes', dernier = auj();
 let etatSync = ls.get('mdp') ? 'Synchronisation…' : '', tempsMsg;
 const dire = t => { $('#message').textContent = t; clearTimeout(tempsMsg); tempsMsg = setTimeout(() => $('#message').textContent = '', 3500); };
 
-async function noter(j, champs) {
+async function noter(j, champs, enSilence) {
   const avant = jours.get(j) || {}, e = { ...avant, ...champs, maj: Math.max(Date.now(), (avant.maj || 0) + 1), attente: true };
-  jours.set(j, e); dessiner();
+  jours.set(j, e); if (!enSilence) dessiner();   // pendant la saisie, on ne redessine pas
   try { await ecrire('jours', j, e); if (avant.photo && avant.photo.id !== e.photo?.id) await effacer('photos', avant.photo.id); }
   catch { dire('Impossible d’enregistrer : la mémoire de l’appareil est peut-être pleine.'); return; }
   clearTimeout(noter.t); noter.t = setTimeout(synchro, 800);
@@ -46,7 +46,7 @@ async function appel(chemin, o = {}) {
   if (!r.ok) { const e = new Error((await r.json().catch(() => ({}))).erreur || 'Erreur ' + r.status); e.code = r.status; throw e; }
   return r;
 }
-let enCours = null, encore = false;
+let aRedessiner = false, enCours = null, encore = false;
 function synchro() { if (enCours) { encore = true; return enCours; } return enCours = faireSynchro().finally(() => { enCours = null; if (encore) { encore = false; synchro(); } }); }
 async function envoyerPhoto(j, id) {
   const p = await lire('photos', id); if (!p) return false;
@@ -74,7 +74,7 @@ async function faireSynchro() {
       if (jours.get(j).maj === e.maj) { jours.set(j, data); await ecrire('jours', j, data); }
     }
     etatSync = 'Synchronisé à ' + new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
-    if (change) dessiner();
+    if (change) { if (document.activeElement?.id === 'texte') aRedessiner = true; else dessiner(); }
   } catch (e) { etatSync = e.code ? e.message : 'Hors connexion : tout est gardé sur cet appareil.'; }
   const s = $('#etat-sync'); if (s) s.textContent = etatSync;
 }
@@ -131,9 +131,10 @@ function vueJour() {
   <div class="numero"><b>${rang(jour)}</b><span>/${total(a)}</span></div>
   ${e.photo ? `<div class="photo"><img src="${mini(e.photo.mini)}" data-id="${esc(e.photo.id)}" alt="Photo du jour"></div><div class="outils"><button data-photo>Changer la photo</button><button data-sans="photo">Retirer</button></div>` : '<button class="photo vide" data-photo>Ajouter la photo du jour</button>'}
   <div class="bloc">${m ? `<div class="musique titre">${pochette(m)}${infos(m)}${boutonLire(m)}</div><div class="outils">${lien(m.lien) ? `<a class="lien" style="line-height:44px" href="${lien(m.lien)}" target="_blank" rel="noopener">Apple Music</a>` : ''}<button data-musique>Changer</button><button data-sans="musique">Retirer</button></div>` : '<button class="vide-musique" data-musique>Choisir la musique du jour</button>'}</div>
-  <h2>Comment ça va ? ${e.note ? `<em class="valeur">${e.note}/10</em>` : ''}</h2><div class="notes">${Array.from({ length: 10 }, (_, i) => `<button style="--c:${NOTES[i]}" data-note="${i + 1}" class="${i < e.note ? 'plein' : ''}" aria-pressed="${i + 1 === e.note}" aria-label="${i + 1} sur 10">${i + 1}</button>`).join('')}</div>`;
+  <h2>Comment ça va ? ${e.note ? `<em class="valeur">${e.note}/10</em>` : ''}</h2><div class="notes">${Array.from({ length: 10 }, (_, i) => `<button style="--c:${NOTES[i]}" data-note="${i + 1}" class="${i < e.note ? 'plein' : ''}" aria-pressed="${i + 1 === e.note}" aria-label="${i + 1} sur 10">${i + 1}</button>`).join('')}</div>
+  <h2><label for="texte">Quelques mots</label></h2><textarea id="texte" data-pour="${jour}" maxlength="5000" rows="4" placeholder="Ce que tu veux retenir de ce jour">${esc(e.texte)}</textarea>`;
 }
-const rempli = e => e && (e.musique || e.photo || e.note);
+const rempli = e => e && (e.musique || e.photo || e.note || e.texte);
 function vueAnnee() {
   const liste = [...jours].filter(([j, e]) => +j.slice(0, 4) === annee && rempli(e)).sort((a, b) => a[0] < b[0] ? 1 : -1), notes = liste.map(x => x[1].note).filter(Boolean);
   const n = liste.length, bilan = n ? [`${n} jour${n > 1 ? 's' : ''} sur ${total(annee)}`, notes.length && `moyenne ${(notes.reduce((a, b) => a + b, 0) / notes.length).toFixed(1).replace('.', ',')}/10`].filter(Boolean).join(', ') : 'Aucun jour rempli pour cette année.';
@@ -159,8 +160,9 @@ function dessiner() {
   const c = ecran === 'jour' && couleur(jours.get(jour)?.note) || '#d9dde3'; document.documentElement.style.setProperty('--fond', c); $('meta[name=theme-color]').content = c;
   document.querySelectorAll('nav button').forEach(b => b.toggleAttribute('aria-current', b.dataset.vue === ecran));
   if (foc) vue.querySelector(`[data-note="${foc.note}"]`)?.focus({ preventScroll: true });
-  majLecture(); const p = ecran === 'jour' && jours.get(jour)?.photo; if (p) montrerPhoto(p.id);
+  hauteur($('#texte')); majLecture(); const p = ecran === 'jour' && jours.get(jour)?.photo; if (p) montrerPhoto(p.id);
 }
+const hauteur = t => { if (t) { t.style.height = 'auto'; t.style.height = t.scrollHeight + 2 + 'px'; } };
 const aller = (e, j) => { ecran = e; if (j) jour = j; son.pause(); dessiner(); scrollTo(0, 0); };
 
 /* ---- Sauvegarde ---- */
@@ -202,6 +204,9 @@ document.addEventListener('click', ev => {
   else if ('exporter' in d) exporter();
   else if ('importer' in d) $('#import').click();
 });
+vue.addEventListener('input', e => { const t = e.target; if (t.id === 'texte') { hauteur(t); noter(t.dataset.pour, { texte: t.value.trim() ? t.value : null }, true); } });
+// une mise à jour arrivée pendant la saisie s'affiche après, sans gêner le bouton qu'on vient de toucher
+vue.addEventListener('focusout', e => { if (e.target.id === 'texte') setTimeout(() => { if (aRedessiner && document.activeElement?.id !== 'texte') { aRedessiner = false; dessiner(); } }, 300); });
 $('#recherche').addEventListener('close', () => son.pause());
 $('#q').addEventListener('input', () => { clearTimeout(tempsRech); tempsRech = setTimeout(() => chercher($('#q').value), 600); });
 $('#form-rech').addEventListener('submit', e => { e.preventDefault(); clearTimeout(tempsRech); chercher($('#q').value); $('#q').blur(); });
