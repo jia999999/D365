@@ -117,7 +117,7 @@ async function chercher(q) {
   const n = ++tour, zone = $('#resultats'); if (q.trim().length < 2) { trouves = []; zone.innerHTML = ''; return; }
   zone.textContent = 'Recherche…';
   const direct = async () => { const x = await fetch('https://itunes.apple.com/search?' + new URLSearchParams({ term: q, country: 'FR', media: 'music', entity: 'song', limit: 20, explicit: 'Yes' })); if (!x.ok) throw new Error('Apple ' + x.status); return x.json(); };
-  const relais = async () => { const x = await fetch(API + '/api/musique?q=' + encodeURIComponent(q)); if (!x.ok) throw new Error('Relais ' + x.status); return x.json(); };
+  const relais = async () => { const x = await fetch(API + '/api/musique?q=' + encodeURIComponent(q), ls.get('mdp') ? { headers: { Authorization: 'Bearer ' + encodeURIComponent(ls.get('mdp')) } } : {}); if (!x.ok) throw new Error('Relais ' + x.status); return x.json(); };
   // sur iPhone, Apple renvoie l'appel direct vers l'app Musique : on passe d'abord par notre serveur
   let r, erreur = '';
   for (const f of IOS || location.search === '?relais' ? [relais, direct] : [direct, relais]) try { r = await f(); break; } catch (e) { erreur += ' ' + e.message; if (n !== tour) return; }
