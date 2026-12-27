@@ -31,7 +31,7 @@ const ls = { get: k => { try { return localStorage.getItem('d365-' + k); } catch
 const jours = new Map();   // jour -> { maj, musique, photo:{id,mini}, note, texte, attente }
 let ecran = 'jour', jour = auj(), annee = +jour.slice(0, 4), mode = ls.get('mode') || 'notes', dernier = auj();
 let etatSync = ls.get('mdp') ? 'Synchronisation…' : '', tempsMsg;
-const dire = t => { $('#message').textContent = t; clearTimeout(tempsMsg); tempsMsg = setTimeout(() => $('#message').textContent = '', 3500); };
+const dire = t => { const f = $('#recherche'); (f.open ? f : document.body).append($('#message')); $('#message').textContent = t; clearTimeout(tempsMsg); tempsMsg = setTimeout(() => $('#message').textContent = '', 3500); };
 
 async function noter(j, champs, enSilence) {
   const avant = jours.get(j) || {}, e = { ...avant, ...champs, maj: Math.max(Date.now(), (avant.maj || 0) + 1), attente: true };
@@ -111,10 +111,29 @@ const boutonLire = m => lien(m.extrait) ? `<button class="lire" data-extrait="${
 function majLecture() { document.querySelectorAll('[data-extrait]').forEach(b => { const on = !son.paused && son.src === b.dataset.extrait; b.innerHTML = on ? PAUSE : LIRE; b.setAttribute('aria-label', on ? 'Arrêter l’extrait' : 'Écouter un extrait'); }); }
 ['play', 'pause', 'ended'].forEach(e => son.addEventListener(e, majLecture));
 const infos = m => `<span><strong>${esc(m.titre)}</strong><small>${esc(m.artiste)}</small></span>`;
-const pochette = m => `<img src="${lien(m.pochette)}" alt="" loading="lazy">`;
+const pochette = m => lien(m.pochette) ? `<img src="${lien(m.pochette)}" alt="" loading="lazy">` : '<img src="icon-192.png" alt="">';
 let tour = 0, trouves = [], tempsRech;
+const enMusique = x => ({ id: x.trackId, titre: x.trackName, artiste: x.artistName, album: x.collectionName, pochette: (x.artworkUrl100 || '').replace('100x100', '200x200'), extrait: x.previewUrl, lien: x.trackViewUrl });
+const ligne = (m, i) => `<div class="ligne"><button class="titre" data-choisir="${i}">${pochette(m)}${infos(m)}</button>${boutonLire(m)}</div>`;
+const aide = q => `<div class="aide"><h2>Depuis l’app Apple Music</h2><ol><li>Ouvre le morceau, touche ••• puis Partager, puis Copier.</li><li>Reviens ici et touche « Coller le lien ».</li></ol><div class="rang"><button type="button" class="btn" data-coller>Coller le lien</button><a class="btn clair" href="https://music.apple.com/fr/search?${esc(new URLSearchParams({ term: q || '' }))}" target="_blank" rel="noopener">Ouvrir Apple Music</a></div></div>`;
+// Lien partagé depuis Apple Music : …/fr/album/titre/123?i=456 ou …/fr/song/titre/456
+function lireLien(t) {
+  const u = (t.match(/https:\/\/(?:geo\.)?music\.apple\.com\/\S+/) || [])[0]; if (!u) return null;
+  try { const x = new URL(u), p = x.pathname.split('/').filter(Boolean), pays = /^[a-z]{2}$/.test(p[0]) ? p.shift() : 'fr', id = x.searchParams.get('i') || (p[0] === 'song' ? p.at(-1) : ''); return { url: x.href, pays, id: /^\d+$/.test(id) ? id : null, nom: p.length > 2 ? decodeURIComponent(p[1]).replace(/-/g, ' ') : '' }; } catch { return null; }
+}
+async function parLien(l) {
+  const n = ++tour, zone = $('#resultats');
+  if (!l.id) { trouves = []; zone.innerHTML = `<p>Ce lien n’est pas celui d’un morceau. Partage un titre, pas un album ni un artiste.</p>${aide()}`; return; }
+  zone.textContent = 'Lecture du lien…'; let m;
+  try { const x = await fetch('https://itunes.apple.com/lookup?' + new URLSearchParams({ id: l.id, country: l.pays })); const r = (await x.json()).results?.find(y => y.trackName); if (r) m = enMusique(r); } catch {}
+  if (n !== tour) return;
+  // Apple muet : on garde au moins le titre et le lien
+  if (!m) { const nom = l.nom || 'Morceau Apple Music'; m = { id: +l.id, titre: nom[0].toUpperCase() + nom.slice(1), artiste: 'Apple Music', pochette: '', lien: l.url }; }
+  trouves = [m]; zone.innerHTML = ligne(m, 0);
+}
 async function chercher(q) {
-  const n = ++tour, zone = $('#resultats'); if (q.trim().length < 2) { trouves = []; zone.innerHTML = ''; return; }
+  const l = lireLien(q); if (l) return parLien(l);
+  const n = ++tour, zone = $('#resultats'); if (q.trim().length < 2) { trouves = []; zone.innerHTML = aide(); return; }
   zone.textContent = 'Recherche…';
   const direct = async () => { const x = await fetch('https://itunes.apple.com/search?' + new URLSearchParams({ term: q, country: 'FR', media: 'music', entity: 'song', limit: 20, explicit: 'Yes' })); if (!x.ok) throw new Error('Apple ' + x.status); return x.json(); };
   const relais = async () => { const x = await fetch(API + '/api/musique?q=' + encodeURIComponent(q), ls.get('mdp') ? { headers: { Authorization: 'Bearer ' + encodeURIComponent(ls.get('mdp')) } } : {}); if (!x.ok) throw new Error('Relais ' + x.status); return x.json(); };
@@ -122,9 +141,9 @@ async function chercher(q) {
   let r, erreur = '';
   for (const f of IOS || location.search === '?relais' ? [relais, direct] : [direct, relais]) try { r = await f(); break; } catch (e) { erreur += ' ' + e.message; if (n !== tour) return; }
   if (n !== tour) return;
-  if (!r) { zone.textContent = navigator.onLine ? `La recherche ne répond pas. Réessaie dans une minute. (${erreur.trim()})` : 'Pas de connexion internet.'; return; }
-  trouves = (r.results || []).filter(x => x.trackName).map(x => ({ id: x.trackId, titre: x.trackName, artiste: x.artistName, album: x.collectionName, pochette: (x.artworkUrl100 || '').replace('100x100', '200x200'), extrait: x.previewUrl, lien: x.trackViewUrl }));
-  zone.innerHTML = trouves.length ? trouves.map((m, i) => `<div class="ligne"><button class="titre" data-choisir="${i}">${pochette(m)}${infos(m)}</button>${boutonLire(m)}</div>`).join('') : 'Aucun titre trouvé.';
+  if (!r) { trouves = []; zone.innerHTML = navigator.onLine ? `<p>La recherche ne répond pas pour le moment. <small>(${esc(erreur.trim())})</small></p>${aide(q)}` : 'Pas de connexion internet.'; return; }
+  trouves = (r.results || []).filter(x => x.trackName).map(enMusique);
+  zone.innerHTML = trouves.length ? trouves.map(ligne).join('') : `<p>Aucun titre trouvé.</p>${aide(q)}`;
 }
 
 /* ---- Écrans ---- */
@@ -229,8 +248,13 @@ document.addEventListener('click', ev => {
   else if (d.note) noter(jour, { note: jours.get(jour)?.note === +d.note ? null : +d.note });
   else if ('photo' in d) { $('#fichier').dataset.jour = jour; $('#fichier').click(); }
   else if (d.sans) { if (d.sans === 'musique') son.pause(); noter(jour, { [d.sans]: null }); }
-  else if ('musique' in d) { son.pause(); $('#recherche').showModal(); $('#q').focus(); $('#q').select(); }
+  else if ('musique' in d) { son.pause(); $('#recherche').showModal(); if (!$('#resultats').innerHTML) $('#resultats').innerHTML = aide(); $('#q').focus(); $('#q').select(); }
   else if (d.extrait) { if (!son.paused && son.src === d.extrait) son.pause(); else { son.src = d.extrait; son.play().catch(() => dire('Extrait indisponible.')); } }
+  else if ('coller' in d) (async () => {
+    let t; try { t = await navigator.clipboard.readText(); } catch { $('#q').focus(); return dire('Colle le lien dans le champ de recherche.'); }
+    const l = lireLien(t); if (!l) return dire('Pas de lien Apple Music copié pour le moment.');
+    $('#q').value = t.trim(); parLien(l);
+  })();
   else if (d.choisir) { noter(jour, { musique: trouves[d.choisir] }); $('#recherche').close(); }
   else if (b.id === 'fermer') $('#recherche').close();
   else if ('sync' in d) { etatSync = 'Synchronisation…'; dessiner(); synchro(); }
@@ -242,7 +266,7 @@ document.addEventListener('click', ev => {
 vue.addEventListener('input', e => { const t = e.target; if (t.id === 'texte') { hauteur(t); noter(t.dataset.pour, { texte: t.value.trim() ? t.value : null }, true); } });
 // une mise à jour arrivée pendant la saisie s'affiche après, sans gêner le bouton qu'on vient de toucher
 vue.addEventListener('focusout', e => { if (e.target.id === 'texte') setTimeout(() => { if (aRedessiner && document.activeElement?.id !== 'texte') { aRedessiner = false; dessiner(); } }, 300); });
-$('#recherche').addEventListener('close', () => son.pause());
+$('#recherche').addEventListener('close', () => { son.pause(); document.body.append($('#message')); });
 $('#q').addEventListener('input', () => { clearTimeout(tempsRech); tempsRech = setTimeout(() => chercher($('#q').value), 600); });
 $('#form-rech').addEventListener('submit', e => { e.preventDefault(); clearTimeout(tempsRech); chercher($('#q').value); $('#q').blur(); });
 $('#fichier').addEventListener('change', e => { const f = e.target.files[0]; if (f) ajouterPhoto(f, e.target.dataset.jour); e.target.value = ''; });

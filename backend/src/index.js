@@ -49,7 +49,15 @@ export default {
         const r = await fetch(adresse, { headers: { Accept: 'application/json', 'User-Agent': 'D365/1.0' }, cf: { cacheEverything: true, cacheTtlByStatus: { '200-299': 86400, '300-599': 0 } } });
         code = r.status; if (r.ok) return out(await r.json());
       } catch (e) { console.error(e); }
-      console.error('Apple', code); return out({ erreur: `Apple ne répond pas (${code})` }, 502);
+      console.error('Apple', code);
+      // Apple refuse : catalogue public de Deezer, avec un lien qui ouvre la recherche dans Apple Music
+      let secours = 0;
+      try {
+        const r = await fetch('https://api.deezer.com/search?' + new URLSearchParams({ q, limit: '20' }), { cf: { cacheEverything: true, cacheTtlByStatus: { '200-299': 86400, '300-599': 0 } } });
+        secours = r.status; const d = await r.json();
+        if (Array.isArray(d.data)) return out({ source: 'secours', results: d.data.map(x => ({ trackId: 'dz' + x.id, trackName: x.title, artistName: x.artist?.name, collectionName: x.album?.title, artworkUrl100: x.album?.cover_medium, trackViewUrl: 'https://music.apple.com/fr/search?' + new URLSearchParams({ term: `${x.artist?.name || ''} ${x.title}` }) })) });
+      } catch (e) { console.error(e); }
+      return out({ erreur: 'Aucun catalogue ne répond', apple: code, secours }, 502);
     }
     if (!env.MOT_DE_PASSE) return out({ erreur: 'Le secret MOT_DE_PASSE n’est pas défini' }, 500);
     if (!request.headers.get('Authorization')) return out({ erreur: 'Mot de passe refusé' }, 401);
