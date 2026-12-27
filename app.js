@@ -2,6 +2,7 @@
 const API = 'https://d365-api.jamagnaudet2.workers.dev';
 // Note : du rouge (1) au vert (10)
 const NOTES = ['#e8574a', '#ee7048', '#f28a47', '#f5a548', '#f7c04b', '#e9cc4e', '#cbcb55', '#a5c65b', '#7cbf60', '#4fb665'];
+const IOS = /iPhone|iPad/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const $ = s => document.querySelector(s), vue = $('#vue'), son = $('#lecteur');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt()};`);
 const lien = u => /^https:\/\//.test(u || '') ? esc(u) : '';
@@ -115,11 +116,13 @@ let tour = 0, trouves = [], tempsRech;
 async function chercher(q) {
   const n = ++tour, zone = $('#resultats'); if (q.trim().length < 2) { trouves = []; zone.innerHTML = ''; return; }
   zone.textContent = 'Recherche…';
-  let r;
-  try { const x = await fetch('https://itunes.apple.com/search?' + new URLSearchParams({ term: q, country: 'FR', media: 'music', entity: 'song', limit: 20, explicit: 'Yes' })); if (!x.ok) throw 0; r = await x.json(); }
-  catch { try { r = await (await appel('musique?q=' + encodeURIComponent(q))).json(); } catch {} }
+  const direct = async () => { const x = await fetch('https://itunes.apple.com/search?' + new URLSearchParams({ term: q, country: 'FR', media: 'music', entity: 'song', limit: 20, explicit: 'Yes' })); if (!x.ok) throw new Error('Apple ' + x.status); return x.json(); };
+  const relais = async () => { const x = await fetch(API + '/api/musique?q=' + encodeURIComponent(q)); if (!x.ok) throw new Error('Relais ' + x.status); return x.json(); };
+  // sur iPhone, Apple renvoie l'appel direct vers l'app Musique : on passe d'abord par notre serveur
+  let r, erreur = '';
+  for (const f of IOS || location.search === '?relais' ? [relais, direct] : [direct, relais]) try { r = await f(); break; } catch (e) { erreur += ' ' + e.message; if (n !== tour) return; }
   if (n !== tour) return;
-  if (!r) { zone.textContent = navigator.onLine ? 'Apple ne répond pas pour le moment. Réessaie dans une minute.' : 'Pas de connexion internet.'; return; }
+  if (!r) { zone.textContent = navigator.onLine ? `La recherche ne répond pas. Réessaie dans une minute. (${erreur.trim()})` : 'Pas de connexion internet.'; return; }
   trouves = (r.results || []).filter(x => x.trackName).map(x => ({ id: x.trackId, titre: x.trackName, artiste: x.artistName, album: x.collectionName, pochette: (x.artworkUrl100 || '').replace('100x100', '200x200'), extrait: x.previewUrl, lien: x.trackViewUrl }));
   zone.innerHTML = trouves.length ? trouves.map((m, i) => `<div class="ligne"><button class="titre" data-choisir="${i}">${pochette(m)}${infos(m)}</button>${boutonLire(m)}</div>`).join('') : 'Aucun titre trouvé.';
 }
@@ -150,8 +153,7 @@ function vueAnnee() {
   ${sons.length ? `<h2>Bande-son <em>${sons.length} titre${sons.length > 1 ? 's' : ''}</em></h2><div class="liste">${sons.map(([j, e]) => `<button class="titre" data-jour="${j}">${pochette(e.musique)}${infos(e.musique)}<time>${date(j).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })}</time></button>`).join('')}</div>` : ''}`;
 }
 function vueNotif() {
-  const ios = /iPhone|iPad/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  if (!('Notification' in window && 'PushManager' in window && 'serviceWorker' in navigator)) return `<p>${ios ? 'Sur iPhone, ajoute d’abord D365 à l’écran d’accueil (Partager, puis Sur l’écran d’accueil) et ouvre l’app depuis son icône.' : 'Ce navigateur ne permet pas les notifications.'}</p>`;
+  if (!('Notification' in window && 'PushManager' in window && 'serviceWorker' in navigator)) return `<p>${IOS ? 'Sur iPhone, ajoute d’abord D365 à l’écran d’accueil (Partager, puis Sur l’écran d’accueil) et ouvre l’app depuis son icône.' : 'Ce navigateur ne permet pas les notifications.'}</p>`;
   if (!ls.get('mdp')) return '<p>« C’est l’heure », chaque jour à 21h. Connecte d’abord la synchronisation : c’est elle qui envoie la notification.</p>';
   if (Notification.permission === 'denied') return '<p>Les notifications de D365 sont bloquées. Autorise-les dans les réglages de ton appareil.</p>';
   return ls.get('notif') ? '<p>« C’est l’heure », chaque jour à 21h sur cet appareil.</p><div class="rang"><button class="btn" data-notif="essai">Envoyer un essai</button><button class="btn clair" data-notif="retirer">Désactiver</button></div>'

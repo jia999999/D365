@@ -49,3 +49,11 @@ test('notification : 21h à Paris, signature valide, appareils disparus retirés
     envois = []; await cron('2026-07-14T19:00:00Z'); assert.deepEqual(envois.map(x => x[0]), ['https://web.push.apple.com/a']);
   } finally { globalThis.fetch = vrai; }
 });
+test('musique : sans mot de passe, réservée au site, erreur claire', async () => {
+  const vrai = globalThis.fetch; let code = 200, n = 0; globalThis.fetch = async () => { n++; return new Response('{"results":[1]}', { status: code }); };
+  try {
+    assert.deepEqual(await (await go('/api/musique?q=air', {}, null)).json(), { results: [1] });
+    assert.equal((await api.fetch(new Request('https://x/api/musique?q=air', { headers: { Origin: 'https://b.fr' } }), env)).status, 403);
+    code = 403; n = 0; assert.equal((await go('/api/musique?q=air', {}, null)).status, 502); assert.equal(n, 2);
+  } finally { globalThis.fetch = vrai; }
+});

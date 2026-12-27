@@ -2,7 +2,7 @@
 // GET /api/jours?depuis=N        -> { jours: [{ jour, seq, data }], suite }
 // PUT /api/jours/2026-12-26      -> { ok } | { ok:false } si une version plus récente existe | 422 si la photo manque
 // GET|PUT /api/photos/<id>       -> image JPEG (PUT ?jour=2026-12-26)
-// GET /api/musique?q=            -> relais de la recherche iTunes, si le navigateur ne peut pas l'appeler
+// GET /api/musique?q=            -> relais de la recherche iTunes, sans mot de passe
 // GET /api/notif -> { cle }     PUT /api/notif { adresse, action: 'activer' | 'retirer' | 'essai' }
 import { adresseOk, cles, envoyer, rappel } from './notif.js';
 const PHOTO_MAX = 1_500_000, JOUR_MAX = 40_000, ESSAIS = 10, PAUSE = 15 * 60, PAGE = 100;
@@ -39,6 +39,18 @@ export default {
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: head });
     const url = new URL(request.url), [, api, quoi, cle] = url.pathname.split('/');
     if (api !== 'api' || !['jours', 'photos', 'musique', 'notif'].includes(quoi)) return out({ erreur: 'Introuvable' }, 404);
+    // Recherche de musique : ouverte au site sans mot de passe, car sur iPhone Apple refuse l'appel direct. Rien de personnel ici.
+    if (quoi === 'musique') {
+      if (!ok || request.method !== 'GET') return out({ erreur: 'Requête refusée' }, 403);
+      const q = (url.searchParams.get('q') || '').trim().slice(0, 120); if (!q) return out({ results: [] });
+      const adresse = 'https://itunes.apple.com/search?' + new URLSearchParams({ term: q, country: 'FR', media: 'music', entity: 'song', limit: '20', explicit: 'Yes' });
+      let code = 0;
+      for (let essai = 0; essai < 2; essai++) try {
+        const r = await fetch(adresse, { headers: { Accept: 'application/json', 'User-Agent': 'D365/1.0' }, cf: { cacheEverything: true, cacheTtlByStatus: { '200-299': 86400, '300-599': 0 } } });
+        code = r.status; if (r.ok) return out(await r.json());
+      } catch (e) { console.error(e); }
+      console.error('Apple', code); return out({ erreur: `Apple ne répond pas (${code})` }, 502);
+    }
     if (!env.MOT_DE_PASSE) return out({ erreur: 'Le secret MOT_DE_PASSE n’est pas défini' }, 500);
     if (!request.headers.get('Authorization')) return out({ erreur: 'Mot de passe refusé' }, 401);
     try {
@@ -53,11 +65,6 @@ export default {
       if (e) await env.DB.prepare('DELETE FROM essais WHERE qui = ?').bind(qui).run();
       const get = request.method === 'GET', put = request.method === 'PUT';
 
-      if (quoi === 'musique' && get) {
-        const q = (url.searchParams.get('q') || '').slice(0, 120); if (!q) return out({ results: [] });
-        const r = await fetch('https://itunes.apple.com/search?' + new URLSearchParams({ term: q, country: 'FR', media: 'music', entity: 'song', limit: '20', explicit: 'Yes' }));
-        return r.ok ? out(await r.json()) : out({ erreur: 'Apple ne répond pas' }, 502);
-      }
       if (quoi === 'notif' && get) return out({ cle: (await cles(env)).pub });
       if (quoi === 'notif' && put) {
         const b = await request.json().catch(() => null);
