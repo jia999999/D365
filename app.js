@@ -113,7 +113,7 @@ function majLecture() { document.querySelectorAll('[data-extrait]').forEach(b =>
 const infos = m => `<span><strong>${esc(m.titre)}</strong><small>${esc(m.artiste)}</small></span>`;
 const pochette = m => lien(m.pochette) ? `<img src="${lien(m.pochette)}" alt="" loading="lazy">` : '<img src="icon-192.png" alt="">';
 let tour = 0, trouves = [], tempsRech;
-const enMusique = x => ({ id: x.trackId, titre: x.trackName, artiste: x.artistName, album: x.collectionName, pochette: (x.artworkUrl100 || '').replace('100x100', '200x200'), extrait: x.previewUrl, lien: x.trackViewUrl, ...(x.albumDz ? { albumDz: x.albumDz } : {}) });
+const enMusique = x => ({ id: x.trackId, titre: x.trackName, artiste: x.artistName, album: x.collectionName, pochette: (x.artworkUrl100 || '').replace('100x100', '200x200'), extrait: x.previewUrl, lien: (x.trackViewUrl || '').replace(/[?&]uo=\d+/, ''), ...(x.albumDz ? { albumDz: x.albumDz } : {}) });
 // Un morceau trouvé dans le catalogue de secours : on cherche sa fiche exacte chez Apple (lien direct, extrait), en arrière-plan
 const simple = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[([].*$/, '').replace(/\s(feat|ft)\.?\s.*$/, '').replace(/[^a-z0-9\u0400-\uffff]+/g, ' ').trim();
 const essayes = new Set();
@@ -197,9 +197,16 @@ function vueNotif() {
   return ls.get('notif') ? '<p>« C’est l’heure », chaque jour à 21h sur cet appareil.</p><div class="rang"><button class="btn" data-notif="essai">Envoyer un essai</button><button class="btn clair" data-notif="retirer">Désactiver</button></div>'
     : '<p>« C’est l’heure », chaque jour à 21h, heure de Paris.</p><button class="btn" data-notif="activer">Activer</button>';
 }
+// TEMPORAIRE : trouver quel lien ouvre le bon morceau sur iPhone
+function vueTestApple() {
+  const m = jours.get(auj())?.musique, al = 'music.apple.com/fr/album/moins-joli/1848286850?i=1848287167', so = 'music.apple.com/fr/song/moins-joli/1848287167';
+  const l = [['https://' + al], ['https://' + so], ['music://' + al], ['music://' + so], ['https://' + so, 1]];
+  return `<h2>Test Apple Music</h2><p>Chaque bouton doit ouvrir « Moins joli » d’Iliona. Musique du jour : ${m ? (String(m.id).startsWith('dz') ? 'lien exact non trouvé' : 'lien exact trouvé') : 'aucune'}.</p><div class="rang">${l.map(([u, b], i) => `<a class="btn clair" href="${u}" ${b ? 'target="_blank" rel="noopener"' : ''}>Test ${i + 1}</a>`).join('')}</div>`;
+}
 function vueReglages() {
   return `<div class="reg"><h1 class="grand">Réglages</h1><h2>Synchronisation</h2>${ls.get('mdp') ? `<p id="etat-sync">${esc(etatSync)}</p><div class="rang"><button class="btn" data-sync>Synchroniser</button><button class="btn clair" data-oublier>Déconnecter cet appareil</button></div>` : `<p id="etat-sync">${esc(etatSync || 'Entre le même mot de passe sur chaque appareil pour retrouver ton journal partout.')}</p><form id="connexion"><label>Mot de passe<input class="champ" type="password" name="mdp" autocomplete="current-password" required></label><button class="btn">Connecter</button></form>`}
   <h2>Notification</h2>${vueNotif()}
+  ${vueTestApple()}
   <h2>Sauvegarde</h2><p>Un fichier avec tes journées et les photos présentes sur cet appareil.</p><div class="rang"><button class="btn clair" data-exporter>Exporter</button><button class="btn clair" data-importer>Importer</button></div></div>`;
 }
 function dessiner() {
