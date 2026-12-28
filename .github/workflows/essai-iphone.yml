@@ -1,0 +1,10 @@
+name: Mesure
+on: { push: { branches: [essai-iphone] } }
+permissions: { contents: read }
+jobs:
+  essai:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+      - run: node essai/mesure.mjs
