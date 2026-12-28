@@ -56,6 +56,8 @@ test('musique : sans mot de passe, réservée au site, erreur claire', async () 
     assert.equal((await api.fetch(new Request('https://x/api/musique?q=air', { headers: { Origin: 'https://b.fr' } }), env)).status, 403);
     code = 403; n = 0; assert.equal((await go('/api/musique?q=air', {}, null)).status, 502); assert.equal(n, 3);
     globalThis.fetch = async u => String(u).includes('deezer') ? Response.json({ data: [{ id: 1, title: 'T', artist: { name: 'A' }, album: { title: 'B', cover_medium: 'https://c/x.jpg' } }] }) : new Response('', { status: 403 });
+    globalThis.fetch = (f => async u => String(u).includes('/album/') ? Response.json({ upc: '3700187673826' }) : f(u))(globalThis.fetch);
+    assert.deepEqual(await (await go('/api/musique?titre=T&artiste=A&album=5', {}, null)).json(), { upc: ['3700187673826'] });
     const s = await (await go('/api/musique?q=air', {}, null)).json(); assert.equal(s.results[0].trackViewUrl, 'https://music.apple.com/fr/search?term=A+T');
   } finally { globalThis.fetch = vrai; }
 });

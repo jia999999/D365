@@ -113,7 +113,26 @@ function majLecture() { document.querySelectorAll('[data-extrait]').forEach(b =>
 const infos = m => `<span><strong>${esc(m.titre)}</strong><small>${esc(m.artiste)}</small></span>`;
 const pochette = m => lien(m.pochette) ? `<img src="${lien(m.pochette)}" alt="" loading="lazy">` : '<img src="icon-192.png" alt="">';
 let tour = 0, trouves = [], tempsRech;
-const enMusique = x => ({ id: x.trackId, titre: x.trackName, artiste: x.artistName, album: x.collectionName, pochette: (x.artworkUrl100 || '').replace('100x100', '200x200'), extrait: x.previewUrl, lien: x.trackViewUrl });
+const enMusique = x => ({ id: x.trackId, titre: x.trackName, artiste: x.artistName, album: x.collectionName, pochette: (x.artworkUrl100 || '').replace('100x100', '200x200'), extrait: x.previewUrl, lien: x.trackViewUrl, ...(x.albumDz ? { albumDz: x.albumDz } : {}) });
+// Un morceau trouvé dans le catalogue de secours : on cherche sa fiche exacte chez Apple (lien direct, extrait), en arrière-plan
+const simple = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[([].*$/, '').replace(/\s(feat|ft)\.?\s.*$/, '').replace(/[^a-z0-9\u0400-\uffff]+/g, ' ').trim();
+const essayes = new Set();
+async function completer(j) {
+  const m = jours.get(j)?.musique; if (!m || !String(m.id).startsWith('dz') || essayes.has(m.id) || !navigator.onLine) return;
+  essayes.add(m.id);
+  try {
+    const { upc = [] } = await (await fetch(API + '/api/musique?' + new URLSearchParams({ titre: m.titre, artiste: m.artiste, album: m.albumDz || '' }))).json(); if (!upc.length) return;
+    const codes = [...new Set(upc.flatMap(u => [u, u.replace(/^0+/, ''), u.replace(/^0+/, '').padStart(12, '0')]))];
+    const cherche = async p => ((await (await fetch('https://itunes.apple.com/lookup?' + new URLSearchParams({ ...p, country: 'fr', entity: 'song', limit: 200 }))).json()).results || []);
+    const t = simple(m.titre), a = simple(m.artiste), bon = l => { const s = l.filter(x => x.trackName && x.trackViewUrl && (simple(x.artistName).includes(a) || a.includes(simple(x.artistName)))); return s.find(x => x.trackName.toLowerCase() === m.titre.toLowerCase()) || s.find(x => simple(x.trackName) === t); };
+    let l = await cherche({ upc: codes.join(',') }), r = bon(l);
+    // l'album existe mais sans ce titre : on regarde les autres morceaux de l'artiste
+    const art = !r && l.find(x => x.artistId && simple(x.artistName) === a); if (art) r = bon(await cherche({ id: art.artistId }));
+    if (r && jours.get(j)?.musique?.id === m.id) noter(j, { musique: enMusique(r) }, document.activeElement?.id === 'texte');
+  } catch (e) { console.error(e); }
+}
+// Sur iPhone, « music:// » ouvre directement l'app Musique
+const versApple = u => lien(u).replace(/^https:(?=\/\/music\.apple\.com\/)/, IOS ? 'music:' : 'https:');
 const ligne = (m, i) => `<div class="ligne"><button class="titre" data-choisir="${i}">${pochette(m)}${infos(m)}</button>${boutonLire(m)}</div>`;
 const aide = q => `<div class="aide"><h2>Depuis l’app Apple Music</h2><ol><li>Ouvre le morceau, touche ••• puis Partager, puis Copier.</li><li>Reviens ici et touche « Coller le lien ».</li></ol><div class="rang"><button type="button" class="btn" data-coller>Coller le lien</button><a class="btn clair" href="https://music.apple.com/fr/search?${esc(new URLSearchParams({ term: q || '' }))}" target="_blank" rel="noopener">Ouvrir Apple Music</a></div></div>`;
 // Lien partagé depuis Apple Music : …/fr/album/titre/123?i=456 ou …/fr/song/titre/456
@@ -152,7 +171,7 @@ function vueJour() {
   return `<div class="tete"><button data-saut="-1" aria-label="Jour précédent">←</button><h1>${long(jour)}</h1><button data-saut="1" aria-label="Jour suivant" ${jour >= auj() ? 'disabled' : ''}>→</button></div>
   <div class="numero"><b>${rang(jour)}</b><span>/${total(a)}</span></div>
   ${e.photo ? `<div class="photo"><img src="${mini(e.photo.mini)}" data-id="${esc(e.photo.id)}" alt="Photo du jour"></div><div class="outils"><button data-photo>Changer la photo</button><button data-sans="photo">Retirer</button></div>` : '<button class="photo vide" data-photo>Ajouter la photo du jour</button>'}
-  <div class="bloc">${m ? `<div class="musique titre">${pochette(m)}${infos(m)}${boutonLire(m)}</div><div class="outils">${lien(m.lien) ? `<a class="lien" style="line-height:44px" href="${lien(m.lien)}" target="_blank" rel="noopener">Apple Music</a>` : ''}<button data-musique>Changer</button><button data-sans="musique">Retirer</button></div>` : '<button class="vide-musique" data-musique>Choisir la musique du jour</button>'}</div>
+  <div class="bloc">${m ? `<div class="musique titre">${pochette(m)}${infos(m)}${boutonLire(m)}</div>${lien(m.lien) ? `<a class="btn ouvrir" href="${versApple(m.lien)}" ${IOS ? '' : 'target="_blank"'} rel="noopener">Écouter dans Apple Music</a>` : ''}<div class="outils"><button data-musique>Changer</button><button data-sans="musique">Retirer</button></div>` : '<button class="vide-musique" data-musique>Choisir la musique du jour</button>'}</div>
   <h2>Comment ça va ? ${e.note ? `<em class="valeur">${e.note}/10</em>` : ''}</h2><div class="notes">${Array.from({ length: 10 }, (_, i) => `<button style="--c:${NOTES[i]}" data-note="${i + 1}" class="${i < e.note ? 'plein' : ''}" aria-pressed="${i + 1 === e.note}" aria-label="${i + 1} sur 10">${i + 1}</button>`).join('')}</div>
   <h2><label for="texte">Quelques mots</label></h2><textarea id="texte" data-pour="${jour}" maxlength="5000" rows="4" placeholder="Ce que tu veux retenir de ce jour">${esc(e.texte)}</textarea>`;
 }
@@ -190,7 +209,7 @@ function dessiner() {
   const c = ecran === 'jour' && couleur(jours.get(jour)?.note) || '#d9dde3'; document.documentElement.style.setProperty('--fond', c); $('meta[name=theme-color]').content = c;
   document.querySelectorAll('nav button').forEach(b => b.toggleAttribute('aria-current', b.dataset.vue === ecran));
   if (foc) vue.querySelector(`[data-note="${foc.note}"]`)?.focus({ preventScroll: true });
-  hauteur($('#texte')); majLecture(); const p = ecran === 'jour' && jours.get(jour)?.photo; if (p) montrerPhoto(p.id);
+  hauteur($('#texte')); majLecture(); if (ecran === 'jour') completer(jour); const p = ecran === 'jour' && jours.get(jour)?.photo; if (p) montrerPhoto(p.id);
 }
 const hauteur = t => { if (t) { t.style.height = 'auto'; t.style.height = t.scrollHeight + 2 + 'px'; } };
 const aller = (e, j) => { ecran = e; if (j) jour = j; son.pause(); dessiner(); scrollTo(0, 0); };

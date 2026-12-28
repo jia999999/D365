@@ -37,6 +37,8 @@ h2 .valeur { background:rgba(255,255,255,.55); color:var(--encre); font-weight:7
 #texte { display:block; width:100%; min-height:120px; padding:12px 14px; border:0; border-radius:var(--r); background:rgba(255,255,255,.55); color:inherit; font:inherit; resize:none; overflow:hidden; } #texte::placeholder { color:var(--doux); }
 @media (pointer:coarse) { body:has(#texte:focus) nav { display:none; } }   /* laisse la place au clavier du téléphone */
 
+a.ouvrir { width:100%; justify-content:center; margin-top:8px; }
+
 /* Année */
 .an { display:grid; grid-template-columns:1fr 44px 44px; align-items:center; } .an h1 { font-size:64px; line-height:1; font-weight:800; letter-spacing:-.05em; font-variant-numeric:tabular-nums; } .an button { height:44px; font-size:24px; } .an button:disabled { opacity:.25; }
 .bilan { margin:8px 0 16px; color:var(--doux); }
