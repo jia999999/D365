@@ -38,6 +38,7 @@ h2 .valeur { background:rgba(255,255,255,.55); color:var(--encre); font-weight:7
 @media (pointer:coarse) { body:has(#texte:focus) nav { display:none; } }   /* laisse la place au clavier du téléphone */
 
 a.ouvrir { width:100%; justify-content:center; margin-top:8px; }
+.etat { color:var(--doux); font-size:15px; margin-top:8px; } .version { font-size:14px; margin-top:22px; }
 
 /* Année */
 .an { display:grid; grid-template-columns:1fr 44px 44px; align-items:center; } .an h1 { font-size:64px; line-height:1; font-weight:800; letter-spacing:-.05em; font-variant-numeric:tabular-nums; } .an button { height:44px; font-size:24px; } .an button:disabled { opacity:.25; }

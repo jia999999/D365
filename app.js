@@ -4,6 +4,7 @@ const API = 'https://d365-api.jamagnaudet2.workers.dev';
 // Note : du rouge (1) au vert (10)
 const NOTES = ['#e8574a', '#ee7048', '#f28a47', '#f5a548', '#f7c04b', '#e9cc4e', '#cbcb55', '#a5c65b', '#7cbf60', '#4fb665'];
 const IOS = /iPhone|iPad/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const VERSION = new URL(import.meta.url).searchParams.get('v') || 'locale';
 const $ = s => document.querySelector(s), vue = $('#vue'), son = $('#lecteur');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt()};`);
 const lien = u => /^https:\/\//.test(u || '') ? esc(u) : '';
@@ -116,16 +117,20 @@ const pochette = m => lien(m.pochette) ? `<img src="${lien(m.pochette)}" alt="" 
 let tour = 0, trouves = [], tempsRech;
 const enMusique = x => ({ id: x.trackId, titre: x.trackName, artiste: x.artistName, album: x.collectionName, pochette: (x.artworkUrl100 || '').replace('100x100', '200x200'), extrait: x.previewUrl, lien: (x.trackViewUrl || '').replace(/[?&]uo=\d+/, ''), ...(x.albumDz ? { albumDz: x.albumDz, duree: x.duree } : {}) });
 // Un morceau trouvé dans le catalogue de secours : on cherche sa fiche exacte chez Apple (lien direct, extrait), en arrière-plan
-const essayes = new Set();
+const essayes = new Map();   // morceau -> 'cours' | 'absent' | 'erreur'
+const etatFiche = m => !String(m.id).startsWith('dz') ? '' : essayes.get(m.id) === 'cours' ? '<p class="etat">Recherche du morceau exact…</p>' : essayes.get(m.id) ? `<p class="etat">${essayes.get(m.id) === 'absent' ? 'Morceau exact introuvable chez Apple : le bouton ouvre une recherche.' : 'Apple ne répond pas : le bouton ouvre une recherche.'} <button class="lien" data-retrouver>Réessayer</button></p>` : '';
+const majFiche = j => { const p = vue.querySelector('#fiche'); if (p && ecran === 'jour' && jour === j) p.innerHTML = etatFiche(jours.get(j)?.musique || {}); };
 async function completer(j) {
   const m = jours.get(j)?.musique; if (!m || !String(m.id).startsWith('dz') || essayes.has(m.id) || !navigator.onLine) return;
-  essayes.add(m.id);
+  essayes.set(m.id, 'cours'); majFiche(j);
   try {
     const r = await ficheApple(m,
       async () => (await fetch(API + '/api/musique?' + new URLSearchParams({ titre: m.titre, artiste: m.artiste, album: m.albumDz || '' }))).json(),
-      async p => ((await (await fetch('https://itunes.apple.com/lookup?' + new URLSearchParams(p))).json()).results || []));
-    if (r && jours.get(j)?.musique?.id === m.id) noter(j, { musique: enMusique(r) }, document.activeElement?.id === 'texte');
-  } catch (e) { console.error(e); }
+      async p => { const x = await fetch('https://itunes.apple.com/lookup?' + new URLSearchParams(p)); if (!x.ok) throw new Error('Apple ' + x.status); return (await x.json()).results || []; });
+    essayes.set(m.id, 'absent');
+    if (r && jours.get(j)?.musique?.id === m.id) await noter(j, { musique: enMusique(r) }, document.activeElement?.id === 'texte');
+  } catch (e) { console.error(e); essayes.set(m.id, 'erreur'); }
+  majFiche(j);
 }
 // Sur iPhone, « music:// » ouvre directement l'app Musique
 const versApple = u => lien(u).replace(/^https:(?=\/\/music\.apple\.com\/)/, IOS ? 'music:' : 'https:');
@@ -167,7 +172,7 @@ function vueJour() {
   return `<div class="tete"><button data-saut="-1" aria-label="Jour précédent">←</button><h1>${long(jour)}</h1><button data-saut="1" aria-label="Jour suivant" ${jour >= auj() ? 'disabled' : ''}>→</button></div>
   <div class="numero"><b>${rang(jour)}</b><span>/${total(a)}</span></div>
   ${e.photo ? `<div class="photo"><img src="${mini(e.photo.mini)}" data-id="${esc(e.photo.id)}" alt="Photo du jour"></div><div class="outils"><button data-photo>Changer la photo</button><button data-sans="photo">Retirer</button></div>` : '<button class="photo vide" data-photo>Ajouter la photo du jour</button>'}
-  <div class="bloc">${m ? `<div class="musique titre">${pochette(m)}${infos(m)}${boutonLire(m)}</div>${lien(m.lien) ? `<a class="btn ouvrir" href="${versApple(m.lien)}" ${IOS ? '' : 'target="_blank"'} rel="noopener">Écouter dans Apple Music</a>` : ''}<div class="outils"><button data-musique>Changer</button><button data-sans="musique">Retirer</button></div>` : '<button class="vide-musique" data-musique>Choisir la musique du jour</button>'}</div>
+  <div class="bloc">${m ? `<div class="musique titre">${pochette(m)}${infos(m)}${boutonLire(m)}</div>${lien(m.lien) ? `<a class="btn ouvrir" href="${versApple(m.lien)}" ${IOS ? '' : 'target="_blank"'} rel="noopener">Écouter dans Apple Music</a><div id="fiche" aria-live="polite">${etatFiche(m)}</div>` : ''}<div class="outils"><button data-musique>Changer</button><button data-sans="musique">Retirer</button></div>` : '<button class="vide-musique" data-musique>Choisir la musique du jour</button>'}</div>
   <h2>Comment ça va ? ${e.note ? `<em class="valeur">${e.note}/10</em>` : ''}</h2><div class="notes">${Array.from({ length: 10 }, (_, i) => `<button style="--c:${NOTES[i]}" data-note="${i + 1}" class="${i < e.note ? 'plein' : ''}" aria-pressed="${i + 1 === e.note}" aria-label="${i + 1} sur 10">${i + 1}</button>`).join('')}</div>
   <h2><label for="texte">Quelques mots</label></h2><textarea id="texte" data-pour="${jour}" maxlength="5000" rows="4" placeholder="Ce que tu veux retenir de ce jour">${esc(e.texte)}</textarea>`;
 }
@@ -196,7 +201,7 @@ function vueNotif() {
 function vueReglages() {
   return `<div class="reg"><h1 class="grand">Réglages</h1><h2>Synchronisation</h2>${ls.get('mdp') ? `<p id="etat-sync">${esc(etatSync)}</p><div class="rang"><button class="btn" data-sync>Synchroniser</button><button class="btn clair" data-oublier>Déconnecter cet appareil</button></div>` : `<p id="etat-sync">${esc(etatSync || 'Entre le même mot de passe sur chaque appareil pour retrouver ton journal partout.')}</p><form id="connexion"><label>Mot de passe<input class="champ" type="password" name="mdp" autocomplete="current-password" required></label><button class="btn">Connecter</button></form>`}
   <h2>Notification</h2>${vueNotif()}
-  <h2>Sauvegarde</h2><p>Un fichier avec tes journées et les photos présentes sur cet appareil.</p><div class="rang"><button class="btn clair" data-exporter>Exporter</button><button class="btn clair" data-importer>Importer</button></div></div>`;
+  <h2>Sauvegarde</h2><p>Un fichier avec tes journées et les photos présentes sur cet appareil.</p><div class="rang"><button class="btn clair" data-exporter>Exporter</button><button class="btn clair" data-importer>Importer</button></div><p class="version">Version ${VERSION}</p></div>`;
 }
 function dessiner() {
   const foc = document.activeElement?.closest?.('#vue [data-note]')?.dataset;
@@ -270,6 +275,7 @@ document.addEventListener('click', ev => {
     const l = lireLien(t); if (!l) return dire('Pas de lien Apple Music copié pour le moment.');
     $('#q').value = t.trim(); parLien(l);
   })();
+  else if ('retrouver' in d) { essayes.delete(jours.get(jour)?.musique?.id); completer(jour); }
   else if (d.choisir) { noter(jour, { musique: trouves[d.choisir] }); $('#recherche').close(); }
   else if (b.id === 'fermer') $('#recherche').close();
   else if ('sync' in d) { etatSync = 'Synchronisation…'; dessiner(); synchro(); }
@@ -297,12 +303,21 @@ document.addEventListener('submit', async e => {
   navigator.storage?.persist?.(); dessiner(); synchro();
 });
 // Au retour dans l'app : nouveau jour si minuit est passé, puis synchro
-document.addEventListener('visibilitychange', () => { if (document.hidden) return; if (dernier !== auj()) { if (jour === dernier) jour = auj(); annee = +jour.slice(0, 4); dernier = auj(); dessiner(); } synchro(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) return; if (dernier !== auj()) { if (jour === dernier) jour = auj(); annee = +jour.slice(0, 4); dernier = auj(); dessiner(); } synchro(); majApp(); });
 addEventListener('online', synchro);
+// L'app peut rester ouverte des jours : à chaque retour, on charge la nouvelle version s'il y en a une
+async function majApp() {
+  if (VERSION === 'locale' || !navigator.onLine) return;
+  try {
+    const v = (await (await fetch('index.html', { cache: 'no-store' })).text()).match(/app\.js\?v=([0-9a-f]+)/)?.[1];
+    if (!v || v === VERSION || ls.get('recharge') === v || $('#recherche').open || document.activeElement?.matches?.('input,textarea') || !son.paused) return;
+    ls.set('recharge', v); location.reload();
+  } catch {}
+}
 
 try { const b = await base; await new Promise((ok, ko) => { const r = b.transaction('jours').objectStore('jours').openCursor(); r.onsuccess = () => { const c = r.result; if (!c) return ok(); jours.set(c.key, c.value); c.continue(); }; r.onerror = ko; }); }
 catch { dire('Le stockage est bloqué : désactive la navigation privée.'); }
-dessiner(); synchro();
+dessiner(); synchro(); majApp();
 if ('serviceWorker' in navigator && isSecureContext) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
   navigator.serviceWorker.addEventListener('message', e => { if (e.data === 'aujourdhui') { $('#recherche').close(); aller('jour', auj()); } });
