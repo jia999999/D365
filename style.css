@@ -56,6 +56,12 @@ main { max-width:560px; margin:auto; padding:0 var(--m) calc(env(safe-area-inset
 .curseur [data-note] { position:absolute; top:0; bottom:0; width:12px; margin-left:-6px; left:calc(30px + (100% - 60px) * var(--n) / 10); }
 .curseur.glisse::before,.curseur.glisse .bouton { transition-duration:.16s,.2s; } .curseur.glisse .bouton { scale:1.07; } .curseur.fixe { cursor:default; }
 
+/* Case du jour */
+.coche { display:flex; align-items:center; justify-content:space-between; width:100%; min-height:52px; margin-top:24px; font-weight:500; } button.coche:active { scale:1 !important; }
+.rond-coche { width:52px; height:52px; margin-right:4px; border-radius:50%; display:grid; place-items:center; background:var(--gris); color:var(--fond); transition:background .3s,scale .45s var(--ressort); } button.coche:active .rond-coche { scale:.86; }
+.rond-coche svg { width:26px; height:26px; stroke-width:2.2; } .rond-coche path { stroke-dasharray:1; stroke-dashoffset:1; opacity:0; transition:stroke-dashoffset .2s,opacity .15s; }
+[aria-checked=true] .rond-coche { background:var(--encre); } [aria-checked=true] .rond-coche path { stroke-dashoffset:0; opacity:1; transition:stroke-dashoffset .4s .08s var(--souple),opacity .1s .08s; }
+
 /* Texte */
 #texte,.ecrit { display:block; width:100%; margin-top:36px; padding:0; border:0; border-radius:0; background:none; font-size:21px; line-height:1.42; letter-spacing:-.01em; overflow-wrap:anywhere; } #texte { min-height:150px; resize:none; overflow:hidden; outline:none; caret-color:var(--encre); } #texte::placeholder { color:var(--doux); opacity:1; } .ecrit { white-space:pre-wrap; -webkit-user-select:text; user-select:text; }
 .vide { margin-top:28px; color:var(--doux); }
