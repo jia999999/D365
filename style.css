@@ -1,9 +1,9 @@
 :root {
-  --fond:#fff; --encre:#000; --doux:#6e6e73; --gris:#f2f2f4; --trait:rgba(0,0,0,.1); --verre:rgba(255,255,255,.8);
+  --fond:#fff; --encre:#000; --doux:#6e6e73; --gris:#f2f2f4; --trait:rgba(0,0,0,.1); --pale:#c7c7cc; --verre:rgba(255,255,255,.8);
   --m:22px; --souple:cubic-bezier(.32,.72,0,1); --ressort:cubic-bezier(.34,1.45,.64,1);
   color-scheme:light dark;
 }
-@media (prefers-color-scheme:dark) { :root { --fond:#000; --encre:#fff; --doux:#98989d; --gris:#1c1c1e; --trait:rgba(255,255,255,.14); --verre:rgba(34,34,36,.8); } }
+@media (prefers-color-scheme:dark) { :root { --fond:#000; --encre:#fff; --doux:#98989d; --gris:#1c1c1e; --trait:rgba(255,255,255,.14); --pale:#48484a; --verre:rgba(34,34,36,.8); } }
 * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
 [hidden] { display:none !important; }
 html { touch-action:pan-x pan-y; -webkit-text-size-adjust:100%; background:var(--fond); }
@@ -21,10 +21,10 @@ main { max-width:560px; margin:auto; padding:0 var(--m) calc(env(safe-area-inset
 .tete { position:relative; margin:0 calc(var(--m) * -1); padding:calc(env(safe-area-inset-top) + 26px) var(--m) 0; view-transition-name:tete; }
 .lecture .tete:not(.photo) { padding-top:calc(env(safe-area-inset-top) + 84px); }
 .tete h1 { position:relative; font-size:17px; font-weight:500; } .tete h1::first-letter { text-transform:uppercase; }
-.numero { position:relative; display:flex; align-items:baseline; justify-content:space-between; font-variant-numeric:tabular-nums; }
-.numero b { display:flex; font-size:clamp(132px,42vw,236px); line-height:.92; font-weight:700; letter-spacing:-.065em; margin-left:-.055em; }
-.numero b i { font-style:normal; display:block; }
-.numero span { font-size:17px; font-weight:500; opacity:.55; }
+.numero { position:relative; display:flex; align-items:baseline; font-weight:700; font-style:italic; font-variant-numeric:tabular-nums; -webkit-text-stroke:.028em currentColor; paint-order:stroke fill; white-space:nowrap; }   /* le trait épaissit la graisse la plus forte d'Helvetica sur iPhone */
+.numero b { display:flex; font-size:clamp(132px,42vw,236px); line-height:.92; letter-spacing:-.036em; margin-left:-.03em; }
+.numero b i { display:block; }
+.numero span { font-size:17px; line-height:.92; letter-spacing:-.036em; margin-left:auto; color:var(--pale); } .photo .numero span { color:#fff; opacity:.62; }
 .photo { display:flex; flex-direction:column; justify-content:flex-end; height:min(125vw,76dvh); max-height:700px; padding-bottom:10px; overflow:hidden; background:var(--gris); color:#fff; }
 .photo img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; transform:translateY(calc(var(--y,0) * .35px)) scale(calc(1 + var(--tire,0))); transform-origin:50% 100%; will-change:transform; }
 .photo::after { content:""; position:absolute; inset:45% 0 0; background:linear-gradient(transparent,rgba(0,0,0,.55)); pointer-events:none; }
@@ -64,7 +64,7 @@ main { max-width:560px; margin:auto; padding:0 var(--m) calc(env(safe-area-inset
 /* Barres de verre */
 .verre,nav,#barre { background:var(--verre); -webkit-backdrop-filter:blur(30px) saturate(1.8); backdrop-filter:blur(30px) saturate(1.8); }
 #barre { position:fixed; z-index:5; inset:0 0 auto; height:calc(env(safe-area-inset-top) + 52px); padding-top:env(safe-area-inset-top); display:flex; align-items:center; justify-content:center; gap:8px; font-weight:500; border-bottom:.5px solid var(--trait); opacity:0; translate:0 -100%; transition:translate .45s var(--souple),opacity .3s; pointer-events:none; view-transition-name:barre; font-variant-numeric:tabular-nums; }
-#barre.vue { opacity:1; translate:0 0; } #barre b { font-weight:700; } #barre span { color:var(--doux); font-weight:400; }
+#barre.vue { opacity:1; translate:0 0; } #barre b { font-weight:700; } .surjour b { font-style:italic; } #barre span { color:var(--doux); font-weight:400; }
 .lecture-nav { position:fixed; z-index:6; top:calc(env(safe-area-inset-top) + 4px); left:50%; translate:-50% 0; width:100%; max-width:560px; padding:0 calc(var(--m) - 8px); display:flex; gap:8px; pointer-events:none; } .lecture-nav > * { pointer-events:auto; } .lecture-nav button:first-child { margin-right:auto; } .lecture-nav .rond { color:var(--encre); } .lecture-nav .rond:disabled { opacity:.35; }
 nav { position:fixed; z-index:6; left:50%; translate:-50% 0; bottom:calc(env(safe-area-inset-bottom) + 12px); display:flex; padding:4px; border-radius:32px; box-shadow:0 0 0 .5px var(--trait),0 8px 30px rgba(0,0,0,.12); transition:opacity .25s,translate .45s var(--souple); view-transition-name:nav; }
 nav button { position:relative; height:48px; padding:0 20px; border-radius:24px; font-size:15px; font-weight:500; color:var(--doux); transition:color .25s; } nav button[aria-current] { color:var(--encre); }

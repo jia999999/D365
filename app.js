@@ -228,7 +228,7 @@ function dessiner() {
   $('meta[name=theme-color]').content = getComputedStyle(document.body).backgroundColor;
   $('#barre').innerHTML = surJour ? `<b>${rang(jour)}</b>${ecran === 'jour' ? `<span>${date(jour).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })}</span>` : `<span>${date(jour).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' })}</span>`}` : ecran === 'annee' ? `<b>${annee}</b>` : 'Réglages';
   document.querySelectorAll('nav button').forEach(b => b.toggleAttribute('aria-current', b.dataset.vue === (ecran === 'lecture' ? 'annee' : ecran)));
-  placer(); defiler(); if (surJour) rouler(); if (foc) vue.querySelector('.curseur')?.focus({ preventScroll: true });
+  $('#barre').classList.toggle('surjour', surJour); placer(); etirer(); defiler(); if (surJour) rouler(); if (foc) vue.querySelector('.curseur')?.focus({ preventScroll: true });
   hauteur($('#texte')); majLecture(); if (surJour) completer(jour); const p = surJour && jours.get(jour)?.photo; if (p) montrerPhoto(p.id);
 }
 
@@ -241,6 +241,12 @@ function passage(f, apres) {
 }
 // Les pastilles du menu et du sélecteur glissent vers le choix actif
 function placer() { for (const [z, b] of [['nav', 'nav [aria-current]'], ['.choix', '.choix [aria-pressed=true]']]) { const c = $(z), a = $(b); if (c && a) { c.style.setProperty('--x', a.offsetLeft + 'px'); c.style.setProperty('--l', a.offsetWidth + 'px'); } } }
+// « /365 » occupe exactement la largeur que le numéro laisse libre, sans jamais dépasser sa taille
+function etirer() {
+  const z = vue.querySelector('.numero'); if (!z) return; const [b, t] = z.children, max = parseFloat(getComputedStyle(b).fontSize);
+  t.style.fontSize = '100px'; const large = t.getBoundingClientRect().width / 100, libre = z.clientWidth - b.offsetWidth - b.offsetLeft - max * .07;   // la marge laisse la place à la pente de l'italique
+  t.style.fontSize = Math.max(17, Math.min(max, libre / (large + .04))) + 'px';
+}
 // Seuls les chiffres du numéro qui changent défilent
 function rouler() {
   const l = [...vue.querySelectorAll('.numero b i')], n = l.map(x => x.textContent).join(''), avant = chiffresAvant.padStart(n.length); chiffresAvant = n;
@@ -260,7 +266,7 @@ function defiler() {
   $('#barre').classList.toggle('vue', !!t && y > 20 && t.getBoundingClientRect().bottom < 70);
 }
 addEventListener('scroll', () => { if (!prevu) { prevu = true; requestAnimationFrame(defiler); } }, { passive: true });
-addEventListener('resize', placer); addEventListener('touchstart', () => {}, { passive: true });
+addEventListener('resize', () => { placer(); etirer(); }); addEventListener('touchstart', () => {}, { passive: true });
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { $('meta[name=theme-color]').content = getComputedStyle(document.body).backgroundColor; });
 
 /* ---- Curseur de la note ---- */
