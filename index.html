@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>D365</title>
 <meta name="description" content="Une musique, une photo, une note et quelques mots par jour.">
-<meta name="theme-color" content="#d9dde3">
+<meta name="theme-color" content="#ffffff">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="D365">
 <meta name="referrer" content="no-referrer">
@@ -15,14 +15,16 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<header id="barre" aria-hidden="true"></header>
 <main id="vue"></main>
 <nav id="nav" aria-label="Navigation">
-  <button data-vue="jour">Jour</button><button data-vue="annee">Année</button><button data-vue="reglages">Réglages</button>
+  <i></i>  <button data-vue="jour">Jour</button><button data-vue="annee">Année</button><button data-vue="reglages">Réglages</button>
 </nav>
 <dialog id="recherche" aria-label="Choisir une musique">
   <form id="form-rech"><input id="q" type="search" placeholder="Titre, artiste ou lien" autocomplete="off" enterkeyhint="search" aria-label="Titre ou artiste"><button type="button" id="fermer">Fermer</button></form>
   <div id="resultats" aria-live="polite"></div>
 </dialog>
+<dialog id="actions" aria-label="Modifier"></dialog>
 <input id="fichier" type="file" accept="image/*" hidden>
 <input id="import" type="file" accept="application/json,.json" hidden>
 <div id="message" role="status"></div>

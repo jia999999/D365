@@ -38,7 +38,7 @@ const dire = t => { const f = $('#recherche'); (f.open ? f : document.body).appe
 
 async function noter(j, champs, enSilence) {
   const avant = jours.get(j) || {}, e = { ...avant, ...champs, maj: Math.max(Date.now(), (avant.maj || 0) + 1), attente: true };
-  jours.set(j, e); if (!enSilence) dessiner();   // pendant la saisie, on ne redessine pas
+  jours.set(j, e); if (enSilence === 'direct') dessiner(); else if (!enSilence) passage(dessiner);   // pendant la saisie, on ne redessine pas
   try { await ecrire('jours', j, e); if (avant.photo && avant.photo.id !== e.photo?.id) await effacer('photos', avant.photo.id); }
   catch { dire('Impossible d’enregistrer : la mémoire de l’appareil est peut-être pleine.'); return; }
   clearTimeout(noter.t); noter.t = setTimeout(synchro, 800);
@@ -78,7 +78,7 @@ async function faireSynchro() {
       if (jours.get(j).maj === e.maj) { jours.set(j, data); await ecrire('jours', j, data); }
     }
     etatSync = 'Synchronisé à ' + new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
-    if (change) { if (document.activeElement?.id === 'texte') aRedessiner = true; else dessiner(); }
+    if (change) { if (document.activeElement?.id === 'texte' || glisse) aRedessiner = true; else dessiner(); }
   } catch (e) { etatSync = e.code ? e.message : 'Hors connexion : tout est gardé sur cet appareil.'; }
   const s = $('#etat-sync'); if (s) s.textContent = etatSync;
 }
@@ -109,10 +109,13 @@ async function montrerPhoto(id) {
 }
 
 /* ---- Musique ---- */
-const LIRE = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 2l14 8-14 8z"/></svg>', PAUSE = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 2h5v16H3zM12 2h5v16h-5z"/></svg>';
-const boutonLire = m => lien(m.extrait) ? `<button class="lire" data-extrait="${lien(m.extrait)}" aria-label="Écouter un extrait">${LIRE}</button>` : '<span></span>';
-function majLecture() { document.querySelectorAll('[data-extrait]').forEach(b => { const on = !son.paused && son.src === b.dataset.extrait; b.innerHTML = on ? PAUSE : LIRE; b.setAttribute('aria-label', on ? 'Arrêter l’extrait' : 'Écouter un extrait'); }); }
+const ANNEAU = '<svg class="anneau" viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="20"/></svg>';
+const LIRE = '<svg class="jeu" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 2.5l13 7.5-13 7.5z"/></svg>' + ANNEAU, PAUSE = '<svg class="jeu" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 3h4v14H4zM12 3h4v14h-4z"/></svg>' + ANNEAU;
+const icone = d => `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="${d}"/></svg>`, PLUS = icone('M10 3v14M3 10h14'), GAUCHE = icone('M12.5 4l-6 6 6 6'), DROITE = icone('M7.5 4l6 6-6 6'), POINTS = '<svg viewBox="0 0 20 20" aria-hidden="true" style="stroke-width:3.4"><path d="M4 10h.01M10 10h.01M16 10h.01"/></svg>';
+const boutonLire = m => lien(m.extrait) ? `<button class="rond lire" data-extrait="${lien(m.extrait)}" aria-label="Écouter un extrait">${LIRE}</button>` : '<span></span>';
+function majLecture() { document.querySelectorAll('[data-extrait]').forEach(b => { const on = !son.paused && son.src === b.dataset.extrait; if (b.classList.contains('joue') !== on || !b.firstChild) { b.classList.toggle('joue', on); b.innerHTML = on ? PAUSE : LIRE; } b.setAttribute('aria-label', on ? 'Arrêter l’extrait' : 'Écouter un extrait'); }); }
 ['play', 'pause', 'ended'].forEach(e => son.addEventListener(e, majLecture));
+son.addEventListener('timeupdate', () => document.querySelectorAll('.joue').forEach(b => b.style.setProperty('--p', son.duration ? son.currentTime / son.duration : 0)));
 const infos = m => `<span><strong>${esc(m.titre)}</strong><small>${esc(m.artiste)}</small></span>`;
 const pochette = m => lien(m.pochette) ? `<img src="${lien(m.pochette)}" alt="" loading="lazy">` : '<img src="icon-192.png" alt="">';
 let tour = 0, trouves = [], tempsRech;
@@ -129,7 +132,7 @@ async function completer(j) {
       async () => (await fetch(API + '/api/musique?' + new URLSearchParams({ titre: m.titre, artiste: m.artiste, album: m.albumDz || '' }))).json(),
       async p => { const x = await fetch('https://itunes.apple.com/lookup?' + new URLSearchParams(p)); if (!x.ok) throw new Error('Apple ' + x.status); return (await x.json()).results || []; });
     essayes.set(m.id, 'absent');
-    if (r && jours.get(j)?.musique?.id === m.id) await noter(j, { musique: enMusique(r) }, document.activeElement?.id === 'texte');
+    if (r && jours.get(j)?.musique?.id === m.id) await noter(j, { musique: enMusique(r) }, document.activeElement?.id === 'texte' || glisse ? true : 'direct');
   } catch (e) { console.error(e); essayes.set(m.id, 'erreur'); }
   majFiche(j);
 }
@@ -168,26 +171,26 @@ async function chercher(q) {
 }
 
 /* ---- Écrans ---- */
+const chiffres = n => [...String(n)].map(c => `<i>${c}</i>`).join('');
+const tete = (e, change) => `<div class="tete ${e.photo ? 'photo' : ''}">${e.photo ? `<img src="${mini(e.photo.mini)}" data-id="${esc(e.photo.id)}" alt="Photo du jour">${change ? '<button data-actions="photo" aria-label="Modifier la photo"></button>' : ''}` : ''}<h1>${long(jour)}</h1><div class="numero"><b>${chiffres(rang(jour))}</b><span>/${total(+jour.slice(0, 4))}</span></div></div>`;
+const ecouter = m => lien(m.lien) ? `<a class="btn clair ouvrir" href="${versApple(m.lien)}" ${IOS ? '' : 'target="_blank"'} rel="noopener">Écouter dans Apple Music</a><div id="fiche" aria-live="polite">${etatFiche(m)}</div>` : '';
+const curseur = (n, fixe) => `<div class="curseur ${fixe ? 'fixe' : ''}" data-v="${n || 0}" style="--v:${n || 0};${n ? `--c:${couleur(n)}` : ''}" ${fixe ? `role="img" aria-label="${n} sur 10"` : `role="slider" tabindex="0" aria-label="Comment ça va ?" aria-valuemin="0" aria-valuemax="10" aria-valuenow="${n || 0}" aria-valuetext="${n ? n + ' sur 10' : 'Pas encore noté'}"`}>${fixe ? '' : '<span class="aide-note">Glisse pour noter</span>' + NOTES.map((_, i) => `<span data-note="${i + 1}" style="--n:${i + 1}"></span>`).join('')}<span class="bouton">${n || ''}</span></div>`;
 function vueJour() {
-  const e = jours.get(jour) || {}, m = e.musique, a = +jour.slice(0, 4);
-  return `<div class="tete seul"><h1>${long(jour)}</h1></div>
-  <div class="numero"><b>${rang(jour)}</b><span>/${total(a)}</span></div>
-  ${e.photo ? `<div class="photo"><img src="${mini(e.photo.mini)}" data-id="${esc(e.photo.id)}" alt="Photo du jour"></div><div class="outils"><button data-photo>Changer la photo</button><button data-sans="photo">Retirer</button></div>` : '<button class="photo vide" data-photo>Ajouter la photo du jour</button>'}
-  <div class="bloc">${m ? `<div class="musique titre">${pochette(m)}${infos(m)}${boutonLire(m)}</div>${lien(m.lien) ? `<a class="btn ouvrir" href="${versApple(m.lien)}" ${IOS ? '' : 'target="_blank"'} rel="noopener">Écouter dans Apple Music</a><div id="fiche" aria-live="polite">${etatFiche(m)}</div>` : ''}<div class="outils"><button data-musique>Changer</button><button data-sans="musique">Retirer</button></div>` : '<button class="vide-musique" data-musique>Choisir la musique du jour</button>'}</div>
-  <h2>Comment ça va ? ${e.note ? `<em class="valeur">${e.note}/10</em>` : ''}</h2><div class="notes">${Array.from({ length: 10 }, (_, i) => `<button style="--c:${NOTES[i]}" data-note="${i + 1}" class="${i < e.note ? 'plein' : ''}" aria-pressed="${i + 1 === e.note}" aria-label="${i + 1} sur 10">${i + 1}</button>`).join('')}</div>
-  <h2><label for="texte">Quelques mots</label></h2><textarea id="texte" data-pour="${jour}" maxlength="5000" rows="4" placeholder="Ce que tu veux retenir de ce jour">${esc(e.texte)}</textarea>`;
+  const e = jours.get(jour) || {}, m = e.musique;
+  return `${tete(e, true)}${e.photo ? '' : `<button class="ajout" data-photo>${PLUS}Photo du jour</button>`}
+  <div class="bloc">${m ? `<div class="musique titre">${pochette(m)}${infos(m)}${boutonLire(m)}<button class="rond" data-actions="musique" aria-label="Modifier la musique">${POINTS}</button></div>${ecouter(m)}` : `<button class="ligne-ajout" data-musique><span class="rond">${PLUS}</span>Musique du jour</button>`}</div>
+  <div class="humeur"><h2>Comment ça va ?</h2>${curseur(e.note)}</div>
+  <textarea id="texte" data-pour="${jour}" maxlength="5000" rows="4" aria-label="Quelques mots" placeholder="Quelques mots sur ce jour">${esc(e.texte)}</textarea>`;
 }
 const rempli = e => e && (e.musique || e.photo || e.note || e.texte);
 const voisin = (j, sens) => [...jours].filter(([k, e]) => rempli(e) && (sens < 0 ? k < j : k > j && k < auj())).map(x => x[0]).sort().at(sens < 0 ? -1 : 0);
 function vueLecture() {
   const e = jours.get(jour) || {}, m = e.musique, av = voisin(jour, -1), ap = voisin(jour, 1);
-  return `<div class="retour"><button data-vue="annee">← Année</button><span><button data-jour="${av || ''}" aria-label="Jour rempli précédent" ${av ? '' : 'disabled'}>←</button><button data-jour="${ap || ''}" aria-label="Jour rempli suivant" ${ap ? '' : 'disabled'}>→</button></span></div>
-  <div class="tete seul"><h1>${long(jour)}</h1></div>
-  <div class="numero"><b>${rang(jour)}</b><span>/${total(+jour.slice(0, 4))}</span></div>
-  ${e.photo ? `<div class="photo"><img src="${mini(e.photo.mini)}" data-id="${esc(e.photo.id)}" alt="Photo du jour"></div>` : ''}
-  ${m ? `<div class="bloc"><div class="musique titre">${pochette(m)}${infos(m)}${boutonLire(m)}</div>${lien(m.lien) ? `<a class="btn ouvrir" href="${versApple(m.lien)}" ${IOS ? '' : 'target="_blank"'} rel="noopener">Écouter dans Apple Music</a><div id="fiche" aria-live="polite">${etatFiche(m)}</div>` : ''}</div>` : ''}
-  ${e.note ? `<h2>Comment ça allait <em class="valeur">${e.note}/10</em></h2><div class="notes fixe" aria-hidden="true">${NOTES.map((c, i) => `<span style="--c:${c}" class="${i < e.note ? 'plein' : ''}">${i + 1}</span>`).join('')}</div>` : ''}
-  ${e.texte ? `<h2>Quelques mots</h2><p class="ecrit">${esc(e.texte)}</p>` : ''}${rempli(e) ? '' : '<p>Rien de noté ce jour-là.</p>'}`;
+  return `<div class="lecture-nav"><button class="rond verre" data-vue="annee" aria-label="Retour à l’année">${GAUCHE}</button><button class="rond verre" data-jour="${av || ''}" aria-label="Jour rempli précédent" ${av ? '' : 'disabled'}>${icone('M4 12.5l6-6 6 6')}</button><button class="rond verre" data-jour="${ap || ''}" aria-label="Jour rempli suivant" ${ap ? '' : 'disabled'}>${icone('M4 7.5l6 6 6-6')}</button></div>
+  ${tete(e)}
+  ${m ? `<div class="bloc"><div class="musique titre">${pochette(m)}${infos(m)}${boutonLire(m)}</div>${ecouter(m)}</div>` : ''}
+  ${e.note ? `<div class="humeur">${curseur(e.note, true)}</div>` : ''}
+  ${e.texte ? `<p class="ecrit">${esc(e.texte)}</p>` : ''}${rempli(e) ? '' : '<p class="vide">Rien de noté ce jour-là.</p>'}`;
 }
 function vueAnnee() {
   const liste = [...jours].filter(([j, e]) => +j.slice(0, 4) === annee && rempli(e)).sort((a, b) => a[0] < b[0] ? 1 : -1), notes = liste.map(x => x[1].note).filter(Boolean);
@@ -196,12 +199,13 @@ function vueAnnee() {
   for (let d = 1; d <= 31; d++) for (let m = 0; m < 12; m++) {
     const x = new Date(annee, m, d, 12); if (x.getMonth() !== m) { cases += '<i></i>'; continue; }
     const j = iso(x), e = jours.get(j) || {}, im = mode === 'photos' ? mini(e.photo?.mini) : mode === 'pochettes' ? lien(e.musique?.pochette) : '', c = mode === 'notes' && couleur(e.note);
-    cases += `<button data-jour="${j}" class="${j === auj() ? 'auj' : ''}" style="${c ? `--c:${c}` : im ? `background-image:url('${im}')` : ''}" aria-label="${date(j).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' })}" ${j === auj() || (j < auj() && rempli(jours.get(j))) ? '' : 'disabled'}></button>`;
+const p = rempli(e) && j <= auj();
+    cases += `<button data-jour="${j}" class="${j === auj() ? 'auj ' : ''}${im ? 'plein image' : c ? 'plein' : p ? 'plein seul' : ''}" style="${c ? `--c:${c}` : im ? `--im:url('${im}')` : ''}" aria-label="${date(j).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' })}" ${j === auj() || p ? '' : 'disabled'}></button>`;
   }
   const sons = liste.filter(x => x[1].musique);
-  return `<div class="an"><h1>${annee}</h1><button data-an="-1" aria-label="Année précédente">←</button><button data-an="1" aria-label="Année suivante" ${annee >= +auj().slice(0, 4) ? 'disabled' : ''}>→</button></div><p class="bilan">${bilan}</p>
-  <div class="choix">${['notes', 'photos', 'pochettes'].map(x => `<button data-mode="${x}" aria-pressed="${x === mode}">${x[0].toUpperCase() + x.slice(1)}</button>`).join('')}</div><div class="mosaique">${cases}</div>
-  ${sons.length ? `<h2>Bande-son <em>${sons.length} titre${sons.length > 1 ? 's' : ''}</em></h2><div class="liste">${sons.map(([j, e]) => `<button class="titre" data-jour="${j}">${pochette(e.musique)}${infos(e.musique)}<time>${date(j).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })}</time></button>`).join('')}</div>` : ''}`;
+  return `<div class="an"><h1>${annee}</h1><button class="rond" data-an="-1" aria-label="Année précédente">${GAUCHE}</button><button class="rond" data-an="1" aria-label="Année suivante" ${annee >= +auj().slice(0, 4) ? 'disabled' : ''}>${DROITE}</button></div><p class="bilan">${bilan}</p>
+  <div class="choix"><i></i>${['notes', 'photos', 'pochettes'].map(x => `<button data-mode="${x}" aria-pressed="${x === mode}">${x[0].toUpperCase() + x.slice(1)}</button>`).join('')}</div><div class="mosaique">${cases}</div>
+  ${sons.length ? `<h2>Bande-son<small>${sons.length} titre${sons.length > 1 ? 's' : ''}</small></h2><div class="liste">${sons.map(([j, e]) => `<button class="titre" data-jour="${j}">${pochette(e.musique)}${infos(e.musique)}<time>${date(j).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })}</time></button>`).join('')}</div>` : ''}`;
 }
 function vueNotif() {
   if (!('Notification' in window && 'PushManager' in window && 'serviceWorker' in navigator)) return `<p>${IOS ? 'Sur iPhone, ajoute d’abord D365 à l’écran d’accueil (Partager, puis Sur l’écran d’accueil) et ouvre l’app depuis son icône.' : 'Ce navigateur ne permet pas les notifications.'}</p>`;
@@ -215,22 +219,69 @@ function vueReglages() {
   <h2>Notification</h2>${vueNotif()}
   <h2>Sauvegarde</h2><p>Un fichier avec tes journées et les photos présentes sur cet appareil.</p><div class="rang"><button class="btn clair" data-exporter>Exporter</button><button class="btn clair" data-importer>Importer</button></div><p class="version">Version ${VERSION}</p></div>`;
 }
+let chiffresAvant = '';
 function dessiner() {
-  const foc = document.activeElement?.closest?.('#vue [data-note]')?.dataset;
+  const foc = document.activeElement?.matches?.('.curseur');
   if (ecran === 'reglages' && $('#connexion input')?.value) return;   // ne pas effacer une saisie
-  vue.innerHTML = ecran === 'jour' ? vueJour() : ecran === 'lecture' ? vueLecture() : ecran === 'annee' ? vueAnnee() : vueReglages();
-  const surJour = ecran === 'jour' || ecran === 'lecture', c = surJour && couleur(jours.get(jour)?.note) || '#d9dde3'; document.documentElement.style.setProperty('--fond', c); $('meta[name=theme-color]').content = c;
+  vue.className = ecran; vue.innerHTML = ecran === 'jour' ? vueJour() : ecran === 'lecture' ? vueLecture() : ecran === 'annee' ? vueAnnee() : vueReglages();
+  const surJour = ecran === 'jour' || ecran === 'lecture';
+  $('meta[name=theme-color]').content = getComputedStyle(document.body).backgroundColor;
+  $('#barre').innerHTML = surJour ? `<b>${rang(jour)}</b>${ecran === 'jour' ? `<span>${date(jour).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })}</span>` : `<span>${date(jour).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' })}</span>`}` : ecran === 'annee' ? `<b>${annee}</b>` : 'Réglages';
   document.querySelectorAll('nav button').forEach(b => b.toggleAttribute('aria-current', b.dataset.vue === (ecran === 'lecture' ? 'annee' : ecran)));
-  if (foc) vue.querySelector(`[data-note="${foc.note}"]`)?.focus({ preventScroll: true });
+  placer(); defiler(); if (surJour) rouler(); if (foc) vue.querySelector('.curseur')?.focus({ preventScroll: true });
   hauteur($('#texte')); majLecture(); if (surJour) completer(jour); const p = surJour && jours.get(jour)?.photo; if (p) montrerPhoto(p.id);
 }
+
+/* ---- Mouvement ---- */
+const CALME = matchMedia('(prefers-reduced-motion: reduce)');
+// Passage animé entre deux états de l'écran, quand le navigateur sait le faire
+function passage(f, apres) {
+  if (!document.startViewTransition || CALME.matches || document.hidden) { f(); apres?.(); return; }
+  const h = document.documentElement; h.classList.add('passe'); const t = passage.t = document.startViewTransition(f); t.updateCallbackDone.catch(e => console.error(e)); t.ready.catch(() => {}); const fin = () => { apres?.(); if (passage.t === t) h.classList.remove('passe'); }; t.finished.then(fin, fin);
+}
+// Les pastilles du menu et du sélecteur glissent vers le choix actif
+function placer() { for (const [z, b] of [['nav', 'nav [aria-current]'], ['.choix', '.choix [aria-pressed=true]']]) { const c = $(z), a = $(b); if (c && a) { c.style.setProperty('--x', a.offsetLeft + 'px'); c.style.setProperty('--l', a.offsetWidth + 'px'); } } }
+// Seuls les chiffres du numéro qui changent défilent
+function rouler() {
+  const l = [...vue.querySelectorAll('.numero b i')], n = l.map(x => x.textContent).join(''), avant = chiffresAvant.padStart(n.length); chiffresAvant = n;
+  if (CALME.matches || n === avant) return; const sens = +n >= +avant ? 1 : -1;
+  l.forEach((x, i) => n[i] !== avant[i] && x.animate([{ transform: `translateY(${sens * 45}%)`, opacity: 0, filter: 'blur(14px)' }, { transform: 'none', opacity: 1, filter: 'none' }], { duration: 800, delay: i * 90, easing: 'cubic-bezier(.2,.9,.25,1)', fill: 'backwards' }));
+}
+// Les jours apparaissent en vague
+function vague() {
+  if (CALME.matches) return;
+  vue.querySelectorAll('.mosaique .plein').forEach(b => { const [, m, d] = b.dataset.jour.split('-').map(Number); b.animate([{ transform: 'scale(.2)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 480, delay: (m + d) * 9, easing: 'cubic-bezier(.34,1.45,.64,1)', fill: 'backwards' }); });
+}
+// Au défilement : la photo glisse plus lentement, puis le numéro passe dans la barre du haut
+let prevu = false;
+function defiler() {
+  prevu = false; const y = scrollY, t = vue.querySelector('.tete,.an,.grand'), st = document.documentElement.style;
+  st.setProperty('--y', Math.max(0, y)); st.setProperty('--tire', Math.max(0, -y) / 400);
+  $('#barre').classList.toggle('vue', !!t && y > 20 && t.getBoundingClientRect().bottom < 70);
+}
+addEventListener('scroll', () => { if (!prevu) { prevu = true; requestAnimationFrame(defiler); } }, { passive: true });
+addEventListener('resize', placer); addEventListener('touchstart', () => {}, { passive: true });
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { $('meta[name=theme-color]').content = getComputedStyle(document.body).backgroundColor; });
+
+/* ---- Curseur de la note ---- */
+let glisse = null;
+function regler(c, v) { c.dataset.v = v; c.style.setProperty('--v', v); v ? c.style.setProperty('--c', couleur(v)) : c.style.removeProperty('--c'); c.querySelector('.bouton').textContent = v || ''; c.setAttribute('aria-valuenow', v); c.setAttribute('aria-valuetext', v ? v + ' sur 10' : 'Pas encore noté'); }
+const garderNote = v => { if (nouveauJour()) return dire('Un nouveau jour a commencé.'); if ((jours.get(jour)?.note || 0) !== v) noter(jour, { note: v || null }, true); };
+const valeur = (c, x) => { const b = c.getBoundingClientRect(); return Math.max(0, Math.min(10, Math.round((x - b.left - 30) / (b.width - 60) * 10))); };
+vue.addEventListener('pointerdown', e => { const c = e.target.closest('.curseur:not(.fixe)'); if (!c || e.button) return; glisse = { c, x: e.clientX, avant: +c.dataset.v }; try { c.setPointerCapture(e.pointerId); } catch {} c.classList.add('glisse'); });
+vue.addEventListener('pointermove', e => { if (glisse && (glisse.bouge ||= Math.abs(e.clientX - glisse.x) > 4)) regler(glisse.c, valeur(glisse.c, e.clientX)); });
+vue.addEventListener('pointerup', e => { if (!glisse) return; const { c } = glisse; glisse = null; c.classList.remove('glisse'); regler(c, valeur(c, e.clientX)); garderNote(+c.dataset.v); });
+vue.addEventListener('pointercancel', () => { if (!glisse) return; const { c, avant } = glisse; glisse = null; c.classList.remove('glisse'); regler(c, avant); });
+vue.addEventListener('keydown', e => { const c = e.target.closest?.('.curseur:not(.fixe)'); if (!c) return; const v = +c.dataset.v, n = { ArrowRight: v + 1, ArrowUp: v + 1, ArrowLeft: v - 1, ArrowDown: v - 1, Home: 0, End: 10 }[e.key]; if (n == null) return; e.preventDefault(); regler(c, Math.max(0, Math.min(10, n))); garderNote(+c.dataset.v); });
+
 const hauteur = t => { if (t) { t.style.height = 'auto'; t.style.height = t.scrollHeight + 2 + 'px'; } };
 let hautAnnee = 0;
-const aller = (e, j) => {
+const aller = (e, j, cle) => {
   if (ecran === 'annee') hautAnnee = scrollY;
-  const retour = ecran === 'lecture' && e === 'annee';
+  const de = ecran, quitte = jour, retour = de === 'lecture' && e === 'annee', caseDe = x => vue.querySelector(`.mosaique [data-jour="${x}"]`);
   ecran = e; jour = j || auj(); if (e === 'lecture') annee = +jour.slice(0, 4);
-  son.pause(); dessiner(); scrollTo(0, retour ? hautAnnee : 0);
+  son.pause(); let liee = de === 'annee' && cle; if (liee) liee.style.viewTransitionName = 'tete';   // la case touchée devient l'écran du jour, et inversement
+  passage(() => { if (liee) liee.style.viewTransitionName = ''; dessiner(); scrollTo(0, retour ? hautAnnee : 0); defiler(); if (retour && (liee = caseDe(quitte))) liee.style.viewTransitionName = 'tete'; else liee = null; if (e === 'annee' && !retour) vague(); }, () => { if (liee) liee.style.viewTransitionName = ''; });
 };
 // Minuit est passé : l'écran du jour passe au nouveau jour, sans couper une saisie ou un choix en cours
 function nouveauJour() {
@@ -284,13 +335,14 @@ async function importer(f) {
 /* ---- Actions ---- */
 document.addEventListener('click', ev => {
   const b = ev.target.closest('button'); if (!b) return; const d = b.dataset;
-  const modifie = d.note || 'photo' in d || d.sans || 'musique' in d;
+  if (b.closest('#actions')) $('#actions').close();
+  const modifie = 'photo' in d || d.sans || 'musique' in d;
   if (modifie && (ecran !== 'jour' || nouveauJour())) return ecran === 'jour' && dire('Un nouveau jour a commencé.');
   if (d.vue) aller(d.vue);
-  else if (d.jour) aller(d.jour === auj() ? 'jour' : 'lecture', d.jour);
-  else if (d.an) { annee += +d.an; dessiner(); }
-  else if (d.mode) { mode = d.mode; ls.set('mode', mode); dessiner(); }
-  else if (d.note) noter(jour, { note: jours.get(jour)?.note === +d.note ? null : +d.note });
+  else if (d.jour) aller(d.jour === auj() ? 'jour' : 'lecture', d.jour, b.closest('.mosaique') && b);
+  else if (d.actions) { $('#actions').innerHTML = d.actions === 'photo' ? '<button data-photo>Changer la photo</button><button class="retire" data-sans="photo">Retirer la photo</button><button class="annule">Annuler</button>' : '<button data-musique>Changer la musique</button><button class="retire" data-sans="musique">Retirer la musique</button><button class="annule">Annuler</button>'; $('#actions').showModal(); }
+  else if (d.an) { annee += +d.an; passage(() => { dessiner(); vague(); }); }
+  else if (d.mode) { mode = d.mode; ls.set('mode', mode); const z = $('.choix'), x = [z.style.getPropertyValue('--x'), z.style.getPropertyValue('--l')]; dessiner(); const c = $('.choix'), v = [c.style.getPropertyValue('--x'), c.style.getPropertyValue('--l')]; c.style.setProperty('--x', x[0]); c.style.setProperty('--l', x[1]); c.offsetWidth; c.style.setProperty('--x', v[0]); c.style.setProperty('--l', v[1]); vague(); }
   else if ('photo' in d) { $('#fichier').dataset.jour = jour; $('#fichier').click(); }
   else if (d.sans) { if (d.sans === 'musique') son.pause(); noter(jour, { [d.sans]: null }); }
   else if ('musique' in d) { son.pause(); $('#recherche').showModal(); if (!$('#resultats').innerHTML) $('#resultats').innerHTML = aide(); $('#q').focus(); $('#q').select(); }
@@ -313,6 +365,7 @@ vue.addEventListener('input', e => { const t = e.target; if (t.id === 'texte') {
 // une mise à jour arrivée pendant la saisie s'affiche après, sans gêner le bouton qu'on vient de toucher
 vue.addEventListener('focusout', e => { if (e.target.id === 'texte') setTimeout(() => { if (aRedessiner && document.activeElement?.id !== 'texte') { aRedessiner = false; dessiner(); } }, 300); });
 $('#recherche').addEventListener('close', () => { son.pause(); document.body.append($('#message')); });
+document.querySelectorAll('dialog').forEach(x => x.addEventListener('click', e => { if (e.target === x) x.close(); }));   // toucher à côté ferme la feuille
 $('#q').addEventListener('input', () => { clearTimeout(tempsRech); tempsRech = setTimeout(() => chercher($('#q').value), 600); });
 $('#form-rech').addEventListener('submit', e => { e.preventDefault(); clearTimeout(tempsRech); chercher($('#q').value); $('#q').blur(); });
 $('#fichier').addEventListener('change', e => { const f = e.target.files[0]; if (f) ajouterPhoto(f, e.target.dataset.jour); e.target.value = ''; });
