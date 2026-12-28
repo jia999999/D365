@@ -1,5 +1,5 @@
 // Hors connexion : le réseau d'abord, la copie en secours.
-const N = 'd365-local', F = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png'];
+const N = 'd365-local', F = ['./', 'index.html', 'style.css', 'app.js', 'apple.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(N).then(c => c.addAll(F.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x.startsWith('d365-') && x !== N).map(x => caches.delete(x)))).then(() => self.clients.claim())));
 self.addEventListener('push', e => e.waitUntil(self.registration.showNotification('C’est l’heure', { icon: 'icon-192.png', tag: 'd365', renotify: true, lang: 'fr' })));

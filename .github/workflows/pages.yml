@@ -18,7 +18,8 @@ jobs:
           mkdir _site
           sed -i -E "s#(style\.css|app\.js)\"#\1?v=${GITHUB_SHA::7}\"#" index.html
           sed -i "s/d365-local/d365-${GITHUB_SHA::7}/" sw.js
-          cp index.html style.css app.js sw.js manifest.webmanifest icon-*.png _site/
+          sed -i "s#'./apple.js'#'./apple.js?v=${GITHUB_SHA::7}'#" app.js
+          cp index.html style.css app.js apple.js sw.js manifest.webmanifest icon-*.png _site/
       - uses: actions/upload-pages-artifact@v5
         with: { path: _site }
       - id: deploy

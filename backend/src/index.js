@@ -47,10 +47,14 @@ export default {
       const titre = (url.searchParams.get('titre') || '').replace(/"/g, ' ').slice(0, 120);
       if (titre) try {
         const artiste = (url.searchParams.get('artiste') || '').replace(/"/g, ' ').slice(0, 120), album = url.searchParams.get('album') || '';
-        const d = await deezer('search?' + new URLSearchParams({ q: `artist:"${artiste}" track:"${titre}"`, limit: '15' })).catch(() => ({}));
-        const ids = [...new Set([...(/^\d{1,15}$/.test(album) ? [album] : []), ...(d.data || []).map(x => String(x.album?.id || ''))])].filter(Boolean).slice(0, 6);
-        const l = await Promise.all(ids.map(i => deezer('album/' + i).catch(() => ({}))));
-        return out({ upc: [...new Set(l.map(x => x.upc).filter(x => /^\d{8,14}$/.test(x || '')))] });
+        const chercher = q => deezer('search?' + new URLSearchParams({ q, limit: '15' })).then(x => x.data || [], () => []);
+        let d = await chercher(`artist:"${artiste}" track:"${titre}"`); if (!d.length) d = (await chercher(`${artiste} ${titre}`)).filter(x => x.artist?.name?.toLowerCase() === artiste.toLowerCase());
+        const ids = [...new Set([...(/^\d{1,15}$/.test(album) ? [album] : []), ...d.map(x => String(x.album?.id || ''))])].filter(Boolean).slice(0, 8);
+        const art = d.find(x => x.artist?.name?.toLowerCase() === artiste.toLowerCase())?.artist.id;
+        const autres = art ? ((await deezer(`artist/${art}/albums?limit=40`).catch(() => ({}))).data || []).sort((a, b) => (b.fans || 0) - (a.fans || 0)).map(x => String(x.id)).filter(x => !ids.includes(x)).slice(0, 8) : [];
+        const codes = async l => [...new Set((await Promise.all(l.map(i => deezer('album/' + i).catch(() => ({}))))).map(x => x.upc).filter(x => /^\d{8,14}$/.test(x || '')))];
+        const [upc, upcArtiste] = await Promise.all([codes(ids), codes(autres)]);
+        return out({ upc, upcArtiste });
       } catch (e) { console.error(e); return out({ upc: [] }); }
       const q = (url.searchParams.get('q') || '').trim().slice(0, 120); if (!q) return out({ results: [] });
       const adresse = 'https://itunes.apple.com/search?' + new URLSearchParams({ term: q, country: 'FR', media: 'music', entity: 'song', limit: '20', explicit: 'Yes' });
@@ -65,7 +69,7 @@ export default {
       try {
         const r = await fetch('https://api.deezer.com/search?' + new URLSearchParams({ q, limit: '20' }), { cf: { cacheEverything: true, cacheTtlByStatus: { '200-299': 86400, '300-599': 0 } } });
         secours = r.status; const d = await r.json();
-        if (Array.isArray(d.data)) return out({ source: 'secours', results: d.data.map(x => ({ trackId: 'dz' + x.id, albumDz: x.album?.id, trackName: x.title, artistName: x.artist?.name, collectionName: x.album?.title, artworkUrl100: x.album?.cover_medium, trackViewUrl: 'https://music.apple.com/fr/search?' + new URLSearchParams({ term: `${x.artist?.name || ''} ${x.title}` }) })) });
+        if (Array.isArray(d.data)) return out({ source: 'secours', results: d.data.map(x => ({ trackId: 'dz' + x.id, albumDz: x.album?.id, duree: x.duration, trackName: x.title, artistName: x.artist?.name, collectionName: x.album?.title, artworkUrl100: x.album?.cover_medium, trackViewUrl: 'https://music.apple.com/fr/search?' + new URLSearchParams({ term: `${x.artist?.name || ''} ${x.title}` }) })) });
       } catch (e) { console.error(e); }
       return out({ erreur: 'Aucun catalogue ne répond', apple: code, secours }, 502);
     }
