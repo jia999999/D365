@@ -5,6 +5,8 @@ const API = 'https://d365-api.jamagnaudet2.workers.dev';
 const NOTES = ['#e8574a', '#ee7048', '#f28a47', '#f5a548', '#f7c04b', '#e9cc4e', '#cbcb55', '#a5c65b', '#7cbf60', '#4fb665'];
 const IOS = /iPhone|iPad/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const VERSION = new URL(import.meta.url).searchParams.get('v') || 'locale';
+// Le journal commence ici. Avant, ce sont des essais : cachés dès ce jour-là, effaçables depuis les réglages.
+const DEBUT = '2027-01-01';
 const $ = s => document.querySelector(s), vue = $('#vue'), son = $('#lecteur');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt()};`);
 const lien = u => /^https:\/\//.test(u || '') ? esc(u) : '';
@@ -33,6 +35,8 @@ const ls = { get: k => { try { return localStorage.getItem('d365-' + k); } catch
 const jours = new Map();   // jour -> { maj, musique, photo:{id,mini}, note, texte, attente }
 // « jour » : aujourd'hui, modifiable. « lecture » : un jour passé, ouvert depuis l'année, en consultation seulement.
 let ecran = 'jour', jour = auj(), annee = +jour.slice(0, 4), mode = ls.get('mode') || 'notes', dernier = auj();
+const essais = () => auj() < DEBUT ? [] : [...jours.keys()].filter(j => j < DEBUT);
+const visible = j => auj() < DEBUT || j >= DEBUT;
 let etatSync = ls.get('mdp') ? 'Synchronisation…' : '', tempsMsg;
 const dire = t => { const f = $('#recherche'); (f.open ? f : document.body).append($('#message')); $('#message').textContent = t; clearTimeout(tempsMsg); tempsMsg = setTimeout(() => $('#message').textContent = '', 3500); };
 
@@ -42,6 +46,20 @@ async function noter(j, champs, enSilence) {
   try { await ecrire('jours', j, e); if (avant.photo && avant.photo.id !== e.photo?.id) await effacer('photos', avant.photo.id); }
   catch { dire('Impossible d’enregistrer : la mémoire de l’appareil est peut-être pleine.'); return; }
   clearTimeout(noter.t); noter.t = setTimeout(synchro, 800);
+}
+
+// Retire de cet appareil tout ce qui précède le début du journal
+async function purger(debut) {
+  let n = 0;
+  for (const [j, e] of [...jours]) if (j < debut) { if (e.photo) await effacer('photos', e.photo.id); await effacer('jours', j); jours.delete(j); n++; }
+  ls.set('debut', debut); return n;
+}
+async function effacerEssais() {
+  try {
+    if (ls.get('mdp')) await appel('effacer', { method: 'PUT', body: JSON.stringify({ avant: DEBUT }) });
+    await purger(DEBUT); dire('Les essais de 2026 sont effacés.');
+  } catch (e) { dire(e.code ? e.message : 'Rien n’a été effacé : vérifie ta connexion et réessaie.'); }
+  dessiner();
 }
 
 /* ---- Synchro ---- */
@@ -61,7 +79,7 @@ async function faireSynchro() {
   try {
     let change = false;
     for (let suite = true; suite;) {
-      const r = await (await appel('jours?depuis=' + (ls.get('seq') || 0))).json(); suite = r.suite;
+      const r = await (await appel('jours?depuis=' + (ls.get('seq') || 0))).json(); suite = r.suite; if (r.debut && r.debut !== ls.get('debut')) change = await purger(r.debut) > 0 || change; else if (r.debut) await purger(r.debut);
       for (const x of r.jours) {
         const ici = jours.get(x.jour);
         if (!ici || x.data.maj > ici.maj) { jours.set(x.jour, x.data); await ecrire('jours', x.jour, x.data); if (ici?.photo && ici.photo.id !== x.data.photo?.id) await effacer('photos', ici.photo.id); change = true; }
@@ -183,7 +201,7 @@ function vueJour() {
   <textarea id="texte" data-pour="${jour}" maxlength="5000" rows="4" aria-label="Quelques mots" placeholder="Quelques mots sur ce jour">${esc(e.texte)}</textarea>`;
 }
 const rempli = e => e && (e.musique || e.photo || e.note || e.texte);
-const voisin = (j, sens) => [...jours].filter(([k, e]) => rempli(e) && (sens < 0 ? k < j : k > j && k < auj())).map(x => x[0]).sort().at(sens < 0 ? -1 : 0);
+const voisin = (j, sens) => [...jours].filter(([k, e]) => rempli(e) && visible(k) && (sens < 0 ? k < j : k > j && k < auj())).map(x => x[0]).sort().at(sens < 0 ? -1 : 0);
 function vueLecture() {
   const e = jours.get(jour) || {}, m = e.musique, av = voisin(jour, -1), ap = voisin(jour, 1);
   return `<div class="lecture-nav"><button class="rond verre" data-vue="annee" aria-label="Retour à l’année">${GAUCHE}</button><button class="rond verre" data-jour="${av || ''}" aria-label="Jour rempli précédent" ${av ? '' : 'disabled'}>${icone('M4 12.5l6-6 6 6')}</button><button class="rond verre" data-jour="${ap || ''}" aria-label="Jour rempli suivant" ${ap ? '' : 'disabled'}>${icone('M4 7.5l6 6 6-6')}</button></div>
@@ -203,7 +221,7 @@ const p = rempli(e) && j <= auj();
     cases += `<button data-jour="${j}" class="${j === auj() ? 'auj ' : ''}${im ? 'plein image' : c ? 'plein' : p ? 'plein seul' : ''}" style="${c ? `--c:${c}` : im ? `--im:url('${im}')` : ''}" aria-label="${date(j).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' })}" ${j === auj() || p ? '' : 'disabled'}></button>`;
   }
   const sons = liste.filter(x => x[1].musique);
-  return `<div class="an"><h1>${annee}</h1><button class="rond" data-an="-1" aria-label="Année précédente">${GAUCHE}</button><button class="rond" data-an="1" aria-label="Année suivante" ${annee >= +auj().slice(0, 4) ? 'disabled' : ''}>${DROITE}</button></div><p class="bilan">${bilan}</p>
+  return `<div class="an"><h1>${annee}</h1><button class="rond" data-an="-1" aria-label="Année précédente" ${annee <= +(auj() < DEBUT ? auj() : DEBUT).slice(0, 4) ? 'disabled' : ''}>${GAUCHE}</button><button class="rond" data-an="1" aria-label="Année suivante" ${annee >= +auj().slice(0, 4) ? 'disabled' : ''}>${DROITE}</button></div><p class="bilan">${bilan}</p>
   <div class="choix"><i></i>${['notes', 'photos', 'pochettes'].map(x => `<button data-mode="${x}" aria-pressed="${x === mode}">${x[0].toUpperCase() + x.slice(1)}</button>`).join('')}</div><div class="mosaique">${cases}</div>
   ${sons.length ? `<h2>Bande-son<small>${sons.length} titre${sons.length > 1 ? 's' : ''}</small></h2><div class="liste">${sons.map(([j, e]) => `<button class="titre" data-jour="${j}">${pochette(e.musique)}${infos(e.musique)}<time>${date(j).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })}</time></button>`).join('')}</div>` : ''}`;
 }
@@ -217,7 +235,7 @@ function vueNotif() {
 function vueReglages() {
   return `<div class="reg"><h1 class="grand">Réglages</h1><h2>Synchronisation</h2>${ls.get('mdp') ? `<p id="etat-sync">${esc(etatSync)}</p><div class="rang"><button class="btn" data-sync>Synchroniser</button><button class="btn clair" data-oublier>Déconnecter cet appareil</button></div>` : `<p id="etat-sync">${esc(etatSync || 'Entre le même mot de passe sur chaque appareil pour retrouver ton journal partout.')}</p><form id="connexion"><label>Mot de passe<input class="champ" type="password" name="mdp" autocomplete="current-password" required></label><button class="btn">Connecter</button></form>`}
   <h2>Notification</h2>${vueNotif()}
-  <h2>Sauvegarde</h2><p>Un fichier avec tes journées et les photos présentes sur cet appareil.</p><div class="rang"><button class="btn clair" data-exporter>Exporter</button><button class="btn clair" data-importer>Importer</button></div><p class="version">Version ${VERSION}</p></div>`;
+  <h2>Sauvegarde</h2><p>Un fichier avec tes journées et les photos présentes sur cet appareil.</p><div class="rang"><button class="btn clair" data-exporter>Exporter</button><button class="btn clair" data-importer>Importer</button></div>${essais().length ? `<h2>Essais 2026</h2><p>${essais().length} jour${essais().length > 1 ? 's' : ''} d’essai, déjà caché${essais().length > 1 ? 's' : ''} de l’année. Tu peux les effacer pour de bon.</p><button class="btn clair" data-actions="essais">Effacer les essais 2026</button>` : ''}<p class="version">Version ${VERSION}</p></div>`;
 }
 let chiffresAvant = '';
 function dessiner() {
@@ -330,7 +348,7 @@ async function exporter() {
 async function importer(f) {
   try {
     const d = JSON.parse(await f.text()); if (d.d365 !== 1) throw 0; let n = 0;
-    for (const [j, e] of Object.entries(d.jours)) if (/^\d{4}-\d\d-\d\d$/.test(j) && e.maj > (jours.get(j)?.maj || 0)) {
+    for (const [j, e] of Object.entries(d.jours)) if (/^\d{4}-\d\d-\d\d$/.test(j) && j >= (ls.get('debut') || '') && e.maj > (jours.get(j)?.maj || 0)) {
       const p = e.photo && d.photos[e.photo.id]; if (p) await ecrire('photos', e.photo.id, Uint8Array.from(atob(p), c => c.charCodeAt()).buffer);
       const x = { ...e, attente: true }; jours.set(j, x); await ecrire('jours', j, x); n++;
     }
@@ -346,7 +364,7 @@ document.addEventListener('click', ev => {
   if (modifie && (ecran !== 'jour' || nouveauJour())) return ecran === 'jour' && dire('Un nouveau jour a commencé.');
   if (d.vue) aller(d.vue);
   else if (d.jour) aller(d.jour === auj() ? 'jour' : 'lecture', d.jour, b.closest('.mosaique') && b);
-  else if (d.actions) { $('#actions').innerHTML = d.actions === 'photo' ? '<button data-photo>Changer la photo</button><button class="retire" data-sans="photo">Retirer la photo</button><button class="annule">Annuler</button>' : '<button data-musique>Changer la musique</button><button class="retire" data-sans="musique">Retirer la musique</button><button class="annule">Annuler</button>'; $('#actions').showModal(); }
+  else if (d.actions) { $('#actions').innerHTML = d.actions === 'essais' ? '<p class="alerte">Les photos, musiques, notes et textes de 2026 seront supprimés de tous tes appareils et du serveur. C’est irréversible.</p><button class="retire" data-effacer>Effacer définitivement</button><button data-exporter>Exporter d’abord</button><button class="annule">Annuler</button>' : d.actions === 'photo' ? '<button data-photo>Changer la photo</button><button class="retire" data-sans="photo">Retirer la photo</button><button class="annule">Annuler</button>' : '<button data-musique>Changer la musique</button><button class="retire" data-sans="musique">Retirer la musique</button><button class="annule">Annuler</button>'; $('#actions').showModal(); }
   else if (d.an) { annee += +d.an; passage(() => { dessiner(); vague(); }); }
   else if (d.mode) { mode = d.mode; ls.set('mode', mode); const z = $('.choix'), x = [z.style.getPropertyValue('--x'), z.style.getPropertyValue('--l')]; dessiner(); const c = $('.choix'), v = [c.style.getPropertyValue('--x'), c.style.getPropertyValue('--l')]; c.style.setProperty('--x', x[0]); c.style.setProperty('--l', x[1]); c.offsetWidth; c.style.setProperty('--x', v[0]); c.style.setProperty('--l', v[1]); vague(); }
   else if ('photo' in d) { $('#fichier').dataset.jour = jour; $('#fichier').click(); }
@@ -361,6 +379,7 @@ document.addEventListener('click', ev => {
   else if ('retrouver' in d) { essayes.delete(jours.get(jour)?.musique?.id); completer(jour); }
   else if (d.choisir) { noter(jour, { musique: trouves[d.choisir] }); $('#recherche').close(); }
   else if (b.id === 'fermer') $('#recherche').close();
+  else if ('effacer' in d) effacerEssais();
   else if ('sync' in d) { etatSync = 'Synchronisation…'; dessiner(); synchro(); }
   else if (d.notif) { b.disabled = true; notif(d.notif); }
   else if ('oublier' in d) (async () => { if (ls.get('notif')) await desabonner().catch(() => {}); ls.set('mdp', null); ls.set('seq', null); etatSync = ''; dessiner(); })();

@@ -5,6 +5,8 @@
 // GET /api/musique?q=            -> relais de la recherche iTunes, sans mot de passe
 // GET /api/notif -> { cle }     PUT /api/notif { adresse, action: 'activer' | 'retirer' | 'essai' }
 import { adresseOk, cles, envoyer, rappel } from './notif.js';
+// PUT /api/effacer { avant: '2027-01-01' } -> supprime définitivement les essais d'avant l'ouverture du journal
+const DEBUT = '2027-01-01', jourParis = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Paris' }).format(new Date(Date.now()));
 const PHOTO_MAX = 1_500_000, JOUR_MAX = 40_000, ESSAIS = 10, PAUSE = 15 * 60, PAGE = 100;
 const hash = async t => new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)));
 async function allowed(request, env) {
@@ -38,7 +40,7 @@ export default {
     const out = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { ...head, 'Content-Type': 'application/json; charset=utf-8' } });
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: head });
     const url = new URL(request.url), [, api, quoi, cle] = url.pathname.split('/');
-    if (api !== 'api' || !['jours', 'photos', 'musique', 'notif'].includes(quoi)) return out({ erreur: 'Introuvable' }, 404);
+    if (api !== 'api' || !['jours', 'photos', 'musique', 'notif', 'effacer'].includes(quoi)) return out({ erreur: 'Introuvable' }, 404);
     // Recherche de musique : ouverte au site sans mot de passe, car sur iPhone Apple refuse l'appel direct. Rien de personnel ici.
     if (quoi === 'musique') {
       if (!ok || request.method !== 'GET') return out({ erreur: 'Requête refusée' }, 403);
@@ -87,6 +89,20 @@ export default {
       if (e) await env.DB.prepare('DELETE FROM essais WHERE qui = ?').bind(qui).run();
       const get = request.method === 'GET', put = request.method === 'PUT';
 
+      // une fois les essais effacés, un appareil en retard ne peut plus les renvoyer
+      const debut = (await env.DB.prepare("SELECT valeur FROM reglages WHERE nom = 'debut'").first())?.valeur || '';
+      if (quoi === 'effacer' && put) {
+        const b = await request.json().catch(() => null);
+        if (b?.avant !== DEBUT || jourParis() < DEBUT) return out({ erreur: 'Effacement possible à partir du 1er janvier 2027' }, 400);
+        await env.DB.batch([
+          // le compteur de synchro ne doit jamais reculer
+          env.DB.prepare("INSERT INTO reglages (nom, valeur) SELECT 'seq', CAST(COALESCE(MAX(seq), 0) AS TEXT) FROM jours WHERE true ON CONFLICT(nom) DO UPDATE SET valeur = CAST(MAX(CAST(valeur AS INTEGER), CAST(excluded.valeur AS INTEGER)) AS TEXT)"),
+          env.DB.prepare("INSERT INTO reglages (nom, valeur) VALUES ('debut', ?1) ON CONFLICT(nom) DO UPDATE SET valeur = excluded.valeur").bind(DEBUT),
+          env.DB.prepare('DELETE FROM photos WHERE jour < ?').bind(DEBUT),
+          env.DB.prepare('DELETE FROM jours WHERE jour < ?').bind(DEBUT),
+        ]);
+        return out({ ok: true, debut: DEBUT });
+      }
       if (quoi === 'notif' && get) return out({ cle: (await cles(env)).pub });
       if (quoi === 'notif' && put) {
         const b = await request.json().catch(() => null);
@@ -100,8 +116,9 @@ export default {
       if (quoi === 'jours' && get && !cle) {
         const depuis = Math.max(0, parseInt(url.searchParams.get('depuis')) || 0);
         const r = await env.DB.prepare('SELECT jour, seq, data FROM jours WHERE seq > ? ORDER BY seq LIMIT ?').bind(depuis, PAGE).all();
-        return out({ jours: r.results.map(x => ({ jour: x.jour, seq: x.seq, data: JSON.parse(x.data) })), suite: r.results.length === PAGE });
+        return out({ jours: r.results.map(x => ({ jour: x.jour, seq: x.seq, data: JSON.parse(x.data) })), suite: r.results.length === PAGE, debut });
       }
+      if (put && debut && ((quoi === 'jours' && cle < debut) || (quoi === 'photos' && (url.searchParams.get('jour') || '') < debut))) return out({ ok: false, debut });
       if (quoi === 'jours' && put && vraiJour(cle)) {
         const text = await request.text(); if (text.length > JOUR_MAX) return out({ erreur: 'Données trop volumineuses' }, 413);
         let d; try { d = JSON.parse(text); } catch { return out({ erreur: 'Données illisibles' }, 400); }
@@ -109,7 +126,7 @@ export default {
         if (d.maj > Date.now() + 86400000) return out({ erreur: 'L’heure de l’appareil est fausse' }, 400);
         const photo = d.photo?.id || null;
         if (photo && !await env.DB.prepare('SELECT 1 AS x FROM photos WHERE id = ?').bind(photo).first()) return out({ erreur: 'Photo manquante' }, 422);
-        const w = await env.DB.prepare('INSERT INTO jours (jour, maj, seq, photo, data) VALUES (?1, ?2, (SELECT COALESCE(MAX(seq), 0) + 1 FROM jours), ?3, ?4) ON CONFLICT(jour) DO UPDATE SET maj = excluded.maj, seq = excluded.seq, photo = excluded.photo, data = excluded.data WHERE excluded.maj > jours.maj').bind(cle, d.maj, photo, JSON.stringify(d)).run();
+        const w = await env.DB.prepare(`INSERT INTO jours (jour, maj, seq, photo, data) VALUES (?1, ?2, (SELECT MAX(COALESCE((SELECT MAX(seq) FROM jours), 0), COALESCE((SELECT CAST(valeur AS INTEGER) FROM reglages WHERE nom = 'seq'), 0)) + 1), ?3, ?4) ON CONFLICT(jour) DO UPDATE SET maj = excluded.maj, seq = excluded.seq, photo = excluded.photo, data = excluded.data WHERE excluded.maj > jours.maj`).bind(cle, d.maj, photo, JSON.stringify(d)).run();
         // les photos que cette journée n'utilise plus
         await env.DB.prepare('DELETE FROM photos WHERE jour = ?1 AND id NOT IN (SELECT photo FROM jours WHERE jour = ?1 AND photo IS NOT NULL)').bind(cle).run();
         return out({ ok: !!w.meta.changes });

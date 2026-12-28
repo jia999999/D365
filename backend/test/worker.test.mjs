@@ -61,3 +61,23 @@ test('musique : sans mot de passe, réservée au site, erreur claire', async () 
     const s = await (await go('/api/musique?q=air', {}, null)).json(); assert.equal(s.results[0].trackViewUrl, 'https://music.apple.com/fr/search?term=A+T');
   } finally { globalThis.fetch = vrai; }
 });
+test('essais 2026 : effacés pour de bon à partir de 2027, compteur qui ne recule pas', async () => {
+  const e2 = { ...env, DB: fauxD1() };
+  const neuf = (await import('../src/index.js?neuf')).default, h = (p, o = {}) => neuf.fetch(new Request('https://x' + p, { ...o, headers: { Authorization: 'Bearer ' + encodeURIComponent(env.MOT_DE_PASSE) } }), e2), Q = (p, b) => h(p, { method: 'PUT', body: b instanceof Uint8Array ? b : JSON.stringify(b) });
+  const vrai = Date.now; let t = Date.parse('2026-12-31T22:59:00Z'); Date.now = () => t;
+  try {
+    await Q('/api/photos/photo-2026?jour=2026-12-30', jpg);
+    for (const [j, m] of [['2026-12-29', 1], ['2026-12-30', 2], ['2026-12-31', 3]]) await Q('/api/jours/' + j, { maj: m, note: 5, ...(m === 2 ? { photo: { id: 'photo-2026' } } : {}) });
+    assert.equal((await Q('/api/effacer', { avant: '2027-01-01' })).status, 400);
+    t = Date.parse('2026-12-31T23:01:00Z');   // 00h01 à Paris
+    assert.equal((await Q('/api/effacer', { avant: '2028-01-01' })).status, 400);
+    assert.equal((await Q('/api/effacer', { avant: '2027-01-01' })).status, 200);
+    assert.equal((await h('/api/photos/photo-2026')).status, 404);
+    assert.equal((await (await Q('/api/jours/2026-12-31', { maj: 9 })).json()).ok, false);
+    await Q('/api/jours/2027-01-01', { maj: 5, note: 9 });
+    const r = await (await h('/api/jours?depuis=3')).json();
+    assert.deepEqual([r.debut, r.jours.map(x => [x.jour, x.seq])], ['2027-01-01', [['2027-01-01', 4]]]);
+    assert.equal((await Q('/api/effacer', { avant: '2027-01-01' })).status, 200);
+    assert.equal((await (await h('/api/jours')).json()).jours.length, 1);
+  } finally { Date.now = vrai; }
+});
