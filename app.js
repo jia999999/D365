@@ -14,7 +14,7 @@ const mini = u => /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(u || '') ? u 
 /* ---- Dates (toujours à l'heure locale) ---- */
 const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const date = j => { const [a, m, d] = j.split('-').map(Number); return new Date(a, m - 1, d, 12); };
-const auj = () => iso(new Date()), plus = (j, n) => { const d = date(j); d.setDate(d.getDate() + n); return iso(d); };
+const auj = () => iso(new Date());
 const rang = j => { const d = date(j); return Math.round((Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) - Date.UTC(d.getFullYear(), 0, 0)) / 864e5); };
 const total = a => new Date(a, 1, 29).getMonth() === 1 ? 366 : 365;
 const long = j => date(j).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
@@ -31,6 +31,7 @@ const ls = { get: k => { try { return localStorage.getItem('d365-' + k); } catch
 
 /* ---- État ---- */
 const jours = new Map();   // jour -> { maj, musique, photo:{id,mini}, note, texte, attente }
+// « jour » : aujourd'hui, modifiable. « lecture » : un jour passé, ouvert depuis l'année, en consultation seulement.
 let ecran = 'jour', jour = auj(), annee = +jour.slice(0, 4), mode = ls.get('mode') || 'notes', dernier = auj();
 let etatSync = ls.get('mdp') ? 'Synchronisation…' : '', tempsMsg;
 const dire = t => { const f = $('#recherche'); (f.open ? f : document.body).append($('#message')); $('#message').textContent = t; clearTimeout(tempsMsg); tempsMsg = setTimeout(() => $('#message').textContent = '', 3500); };
@@ -119,7 +120,7 @@ const enMusique = x => ({ id: x.trackId, titre: x.trackName, artiste: x.artistNa
 // Un morceau trouvé dans le catalogue de secours : on cherche sa fiche exacte chez Apple (lien direct, extrait), en arrière-plan
 const essayes = new Map();   // morceau -> 'cours' | 'absent' | 'erreur'
 const etatFiche = m => !String(m.id).startsWith('dz') ? '' : essayes.get(m.id) === 'cours' ? '<p class="etat">Recherche du morceau exact…</p>' : essayes.get(m.id) ? `<p class="etat">${essayes.get(m.id) === 'absent' ? 'Morceau exact introuvable chez Apple : le bouton ouvre une recherche.' : 'Apple ne répond pas : le bouton ouvre une recherche.'} <button class="lien" data-retrouver>Réessayer</button></p>` : '';
-const majFiche = j => { const p = vue.querySelector('#fiche'); if (p && ecran === 'jour' && jour === j) p.innerHTML = etatFiche(jours.get(j)?.musique || {}); };
+const majFiche = j => { const p = vue.querySelector('#fiche'); if (p && ecran !== 'annee' && jour === j) p.innerHTML = etatFiche(jours.get(j)?.musique || {}); };
 async function completer(j) {
   const m = jours.get(j)?.musique; if (!m || !String(m.id).startsWith('dz') || essayes.has(m.id) || !navigator.onLine) return;
   essayes.set(m.id, 'cours'); majFiche(j);
@@ -169,7 +170,7 @@ async function chercher(q) {
 /* ---- Écrans ---- */
 function vueJour() {
   const e = jours.get(jour) || {}, m = e.musique, a = +jour.slice(0, 4);
-  return `<div class="tete"><button data-saut="-1" aria-label="Jour précédent">←</button><h1>${long(jour)}</h1><button data-saut="1" aria-label="Jour suivant" ${jour >= auj() ? 'disabled' : ''}>→</button></div>
+  return `<div class="tete seul"><h1>${long(jour)}</h1></div>
   <div class="numero"><b>${rang(jour)}</b><span>/${total(a)}</span></div>
   ${e.photo ? `<div class="photo"><img src="${mini(e.photo.mini)}" data-id="${esc(e.photo.id)}" alt="Photo du jour"></div><div class="outils"><button data-photo>Changer la photo</button><button data-sans="photo">Retirer</button></div>` : '<button class="photo vide" data-photo>Ajouter la photo du jour</button>'}
   <div class="bloc">${m ? `<div class="musique titre">${pochette(m)}${infos(m)}${boutonLire(m)}</div>${lien(m.lien) ? `<a class="btn ouvrir" href="${versApple(m.lien)}" ${IOS ? '' : 'target="_blank"'} rel="noopener">Écouter dans Apple Music</a><div id="fiche" aria-live="polite">${etatFiche(m)}</div>` : ''}<div class="outils"><button data-musique>Changer</button><button data-sans="musique">Retirer</button></div>` : '<button class="vide-musique" data-musique>Choisir la musique du jour</button>'}</div>
@@ -177,6 +178,17 @@ function vueJour() {
   <h2><label for="texte">Quelques mots</label></h2><textarea id="texte" data-pour="${jour}" maxlength="5000" rows="4" placeholder="Ce que tu veux retenir de ce jour">${esc(e.texte)}</textarea>`;
 }
 const rempli = e => e && (e.musique || e.photo || e.note || e.texte);
+const voisin = (j, sens) => [...jours].filter(([k, e]) => rempli(e) && (sens < 0 ? k < j : k > j && k < auj())).map(x => x[0]).sort().at(sens < 0 ? -1 : 0);
+function vueLecture() {
+  const e = jours.get(jour) || {}, m = e.musique, av = voisin(jour, -1), ap = voisin(jour, 1);
+  return `<div class="retour"><button data-vue="annee">← Année</button><span><button data-jour="${av || ''}" aria-label="Jour rempli précédent" ${av ? '' : 'disabled'}>←</button><button data-jour="${ap || ''}" aria-label="Jour rempli suivant" ${ap ? '' : 'disabled'}>→</button></span></div>
+  <div class="tete seul"><h1>${long(jour)}</h1></div>
+  <div class="numero"><b>${rang(jour)}</b><span>/${total(+jour.slice(0, 4))}</span></div>
+  ${e.photo ? `<div class="photo"><img src="${mini(e.photo.mini)}" data-id="${esc(e.photo.id)}" alt="Photo du jour"></div>` : ''}
+  ${m ? `<div class="bloc"><div class="musique titre">${pochette(m)}${infos(m)}${boutonLire(m)}</div>${lien(m.lien) ? `<a class="btn ouvrir" href="${versApple(m.lien)}" ${IOS ? '' : 'target="_blank"'} rel="noopener">Écouter dans Apple Music</a><div id="fiche" aria-live="polite">${etatFiche(m)}</div>` : ''}</div>` : ''}
+  ${e.note ? `<h2>Comment ça allait <em class="valeur">${e.note}/10</em></h2><div class="notes fixe" aria-hidden="true">${NOTES.map((c, i) => `<span style="--c:${c}" class="${i < e.note ? 'plein' : ''}">${i + 1}</span>`).join('')}</div>` : ''}
+  ${e.texte ? `<h2>Quelques mots</h2><p class="ecrit">${esc(e.texte)}</p>` : ''}${rempli(e) ? '' : '<p>Rien de noté ce jour-là.</p>'}`;
+}
 function vueAnnee() {
   const liste = [...jours].filter(([j, e]) => +j.slice(0, 4) === annee && rempli(e)).sort((a, b) => a[0] < b[0] ? 1 : -1), notes = liste.map(x => x[1].note).filter(Boolean);
   const n = liste.length, bilan = n ? [`${n} jour${n > 1 ? 's' : ''} sur ${total(annee)}`, notes.length && `moyenne ${(notes.reduce((a, b) => a + b, 0) / notes.length).toFixed(1).replace('.', ',')}/10`].filter(Boolean).join(', ') : 'Aucun jour rempli pour cette année.';
@@ -184,7 +196,7 @@ function vueAnnee() {
   for (let d = 1; d <= 31; d++) for (let m = 0; m < 12; m++) {
     const x = new Date(annee, m, d, 12); if (x.getMonth() !== m) { cases += '<i></i>'; continue; }
     const j = iso(x), e = jours.get(j) || {}, im = mode === 'photos' ? mini(e.photo?.mini) : mode === 'pochettes' ? lien(e.musique?.pochette) : '', c = mode === 'notes' && couleur(e.note);
-    cases += `<button data-jour="${j}" class="${j === auj() ? 'auj' : ''}" style="${c ? `--c:${c}` : im ? `background-image:url('${im}')` : ''}" aria-label="${date(j).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' })}" ${j > auj() ? 'disabled' : ''}></button>`;
+    cases += `<button data-jour="${j}" class="${j === auj() ? 'auj' : ''}" style="${c ? `--c:${c}` : im ? `background-image:url('${im}')` : ''}" aria-label="${date(j).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' })}" ${j === auj() || (j < auj() && rempli(jours.get(j))) ? '' : 'disabled'}></button>`;
   }
   const sons = liste.filter(x => x[1].musique);
   return `<div class="an"><h1>${annee}</h1><button data-an="-1" aria-label="Année précédente">←</button><button data-an="1" aria-label="Année suivante" ${annee >= +auj().slice(0, 4) ? 'disabled' : ''}>→</button></div><p class="bilan">${bilan}</p>
@@ -206,14 +218,26 @@ function vueReglages() {
 function dessiner() {
   const foc = document.activeElement?.closest?.('#vue [data-note]')?.dataset;
   if (ecran === 'reglages' && $('#connexion input')?.value) return;   // ne pas effacer une saisie
-  vue.innerHTML = ecran === 'jour' ? vueJour() : ecran === 'annee' ? vueAnnee() : vueReglages();
-  const c = ecran === 'jour' && couleur(jours.get(jour)?.note) || '#d9dde3'; document.documentElement.style.setProperty('--fond', c); $('meta[name=theme-color]').content = c;
-  document.querySelectorAll('nav button').forEach(b => b.toggleAttribute('aria-current', b.dataset.vue === ecran));
+  vue.innerHTML = ecran === 'jour' ? vueJour() : ecran === 'lecture' ? vueLecture() : ecran === 'annee' ? vueAnnee() : vueReglages();
+  const surJour = ecran === 'jour' || ecran === 'lecture', c = surJour && couleur(jours.get(jour)?.note) || '#d9dde3'; document.documentElement.style.setProperty('--fond', c); $('meta[name=theme-color]').content = c;
+  document.querySelectorAll('nav button').forEach(b => b.toggleAttribute('aria-current', b.dataset.vue === (ecran === 'lecture' ? 'annee' : ecran)));
   if (foc) vue.querySelector(`[data-note="${foc.note}"]`)?.focus({ preventScroll: true });
-  hauteur($('#texte')); majLecture(); if (ecran === 'jour') completer(jour); const p = ecran === 'jour' && jours.get(jour)?.photo; if (p) montrerPhoto(p.id);
+  hauteur($('#texte')); majLecture(); if (surJour) completer(jour); const p = surJour && jours.get(jour)?.photo; if (p) montrerPhoto(p.id);
 }
 const hauteur = t => { if (t) { t.style.height = 'auto'; t.style.height = t.scrollHeight + 2 + 'px'; } };
-const aller = (e, j) => { ecran = e; if (j) jour = j; son.pause(); dessiner(); scrollTo(0, 0); };
+let hautAnnee = 0;
+const aller = (e, j) => {
+  if (ecran === 'annee') hautAnnee = scrollY;
+  const retour = ecran === 'lecture' && e === 'annee';
+  ecran = e; jour = j || auj(); if (e === 'lecture') annee = +jour.slice(0, 4);
+  son.pause(); dessiner(); scrollTo(0, retour ? hautAnnee : 0);
+};
+// Minuit est passé : l'écran du jour passe au nouveau jour, sans couper une saisie ou un choix en cours
+function nouveauJour() {
+  if (dernier === auj() || document.activeElement?.id === 'texte' || $('#recherche').open) return false;
+  if (annee === +dernier.slice(0, 4)) annee = +auj().slice(0, 4);
+  dernier = auj(); if (ecran === 'jour') jour = auj(); dessiner(); return true;
+}
 
 /* ---- Notification de 21h ---- */
 const direNotif = (adresse, action) => appel('notif', { method: 'PUT', body: JSON.stringify({ adresse, action }) });
@@ -260,9 +284,10 @@ async function importer(f) {
 /* ---- Actions ---- */
 document.addEventListener('click', ev => {
   const b = ev.target.closest('button'); if (!b) return; const d = b.dataset;
-  if (d.vue) { if (d.vue === 'jour') jour = auj(); aller(d.vue); }
-  else if (d.saut) { const j = plus(jour, +d.saut); if (j <= auj()) aller('jour', j); }
-  else if (d.jour) aller('jour', d.jour);
+  const modifie = d.note || 'photo' in d || d.sans || 'musique' in d;
+  if (modifie && (ecran !== 'jour' || nouveauJour())) return ecran === 'jour' && dire('Un nouveau jour a commencé.');
+  if (d.vue) aller(d.vue);
+  else if (d.jour) aller(d.jour === auj() ? 'jour' : 'lecture', d.jour);
   else if (d.an) { annee += +d.an; dessiner(); }
   else if (d.mode) { mode = d.mode; ls.set('mode', mode); dessiner(); }
   else if (d.note) noter(jour, { note: jours.get(jour)?.note === +d.note ? null : +d.note });
@@ -303,8 +328,12 @@ document.addEventListener('submit', async e => {
   navigator.storage?.persist?.(); dessiner(); synchro();
 });
 // Au retour dans l'app : nouveau jour si minuit est passé, puis synchro
-document.addEventListener('visibilitychange', () => { if (document.hidden) return; if (dernier !== auj()) { if (jour === dernier) jour = auj(); annee = +jour.slice(0, 4); dernier = auj(); dessiner(); } synchro(); majApp(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) return; nouveauJour(); synchro(); majApp(); });
 addEventListener('online', synchro);
+setInterval(nouveauJour, 20000);
+// Pas de zoom, comme une vraie app (Safari ignore en partie le réglage de la page)
+['gesturestart', 'gesturechange'].forEach(t => document.addEventListener(t, e => e.preventDefault(), { passive: false }));
+document.addEventListener('touchmove', e => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
 // L'app peut rester ouverte des jours : à chaque retour, on charge la nouvelle version s'il y en a une
 async function majApp() {
   if (VERSION === 'locale' || !navigator.onLine) return;
