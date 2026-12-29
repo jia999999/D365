@@ -193,13 +193,14 @@ const chiffres = n => [...String(n)].map(c => `<i>${c}</i>`).join('');
 const tete = (e, change) => `<div class="tete ${e.photo ? 'photo' : ''}">${e.photo ? `<img src="${mini(e.photo.mini)}" data-id="${esc(e.photo.id)}" alt="Photo du jour">${change ? '<button data-actions="photo" aria-label="Modifier la photo"></button>' : ''}` : ''}<h1>${long(jour)}</h1><div class="numero"><b>${chiffres(rang(jour))}</b><span>/${total(+jour.slice(0, 4))}</span></div></div>`;
 const ecouter = m => lien(m.lien) ? `<a class="btn clair ouvrir" href="${versApple(m.lien)}" ${IOS ? '' : 'target="_blank"'} rel="noopener">Écouter dans Apple Music</a><div id="fiche" aria-live="polite">${etatFiche(m)}</div>` : '';
 const curseur = (n, fixe) => `<div class="curseur ${fixe ? 'fixe' : ''}" data-v="${n || 0}" style="--v:${n || 0};${n ? `--c:${couleur(n)}` : ''}" ${fixe ? `role="img" aria-label="${n} sur 10"` : `role="slider" tabindex="0" aria-label="Comment ça va ?" aria-valuemin="0" aria-valuemax="10" aria-valuenow="${n || 0}" aria-valuetext="${n ? n + ' sur 10' : 'Pas encore noté'}"`}>${fixe ? '' : '<span class="aide-note">Glisse pour noter</span>' + NOTES.map((_, i) => `<span data-note="${i + 1}" style="--n:${i + 1}"></span>`).join('')}<span class="bouton">${n || ''}</span></div>`;
+const DESSIN = '<svg class="dessin" viewBox="6 2 12 20" aria-hidden="true"><path d="M7.5 3h9l.3 5.2a4.8 4.8 0 0 1-9.6 0zM12 13v8M8.5 21h7"/></svg>';
 const COCHE = '<span class="rond-coche"><svg viewBox="0 0 20 20" aria-hidden="true"><path pathLength="1" d="M4.5 10.5l3.8 3.8 7.4-8"/></svg></span>';
 function vueJour() {
   const e = jours.get(jour) || {}, m = e.musique;
   return `${tete(e, true)}${e.photo ? '' : `<button class="ajout" data-photo>${PLUS}Photo du jour</button>`}
   <div class="bloc">${m ? `<div class="musique titre">${pochette(m)}${infos(m)}${boutonLire(m)}<button class="rond" data-actions="musique" aria-label="Modifier la musique">${POINTS}</button></div>${ecouter(m)}` : `<button class="ligne-ajout" data-musique><span class="rond">${PLUS}</span>Musique du jour</button>`}</div>
   <div class="humeur"><h2>Comment ça va ?</h2>${curseur(e.note)}</div>
-  <button class="coche" data-coche role="checkbox" aria-checked="${!!e.coche}"><span>Tenu</span>${COCHE}</button>
+  <button class="coche" data-coche role="checkbox" aria-label="Case du jour" aria-checked="${!!e.coche}">${DESSIN}${COCHE}</button>
   <textarea id="texte" data-pour="${jour}" maxlength="5000" rows="4" aria-label="Quelques mots" placeholder="Quelques mots sur ce jour">${esc(e.texte)}</textarea>`;
 }
 const rempli = e => e && (e.musique || e.photo || e.note || e.coche || e.texte);
@@ -210,7 +211,7 @@ function vueLecture() {
   ${tete(e)}
   ${m ? `<div class="bloc"><div class="musique titre">${pochette(m)}${infos(m)}${boutonLire(m)}</div>${ecouter(m)}</div>` : ''}
   ${e.note ? `<div class="humeur">${curseur(e.note, true)}</div>` : ''}
-  ${e.coche ? `<div class="coche" role="img" aria-label="Tenu" aria-checked="true"><span>Tenu</span>${COCHE}</div>` : ''}
+  ${e.coche ? `<div class="coche" role="img" aria-label="Coché" aria-checked="true">${DESSIN}${COCHE}</div>` : ''}
   ${e.texte ? `<p class="ecrit">${esc(e.texte)}</p>` : ''}${rempli(e) ? '' : '<p class="vide">Rien de noté ce jour-là.</p>'}`;
 }
 function vueAnnee() {
