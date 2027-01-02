@@ -64,7 +64,7 @@ async function effacerEssais() {
 
 /* ---- Synchro ---- */
 async function appel(chemin, o = {}) {
-  const r = await fetch(API + '/api/' + chemin, { ...o, headers: { Authorization: 'Bearer ' + encodeURIComponent(ls.get('mdp') || '') } });
+  const r = await fetch(API + '/api/' + chemin, { ...o, headers: ls.get('mdp') ? { Authorization: 'Bearer ' + encodeURIComponent(ls.get('mdp')) } : {} });
   if (!r.ok) { const e = new Error((await r.json().catch(() => ({}))).erreur || 'Erreur ' + r.status); e.code = r.status; throw e; }
   return r;
 }
@@ -195,13 +195,14 @@ const ecouter = m => lien(m.lien) ? `<a class="btn clair ouvrir" href="${versApp
 const curseur = (n, fixe) => `<div class="curseur ${fixe ? 'fixe' : ''}" data-v="${n || 0}" style="--v:${n || 0};${n ? `--c:${couleur(n)}` : ''}" ${fixe ? `role="img" aria-label="${n} sur 10"` : `role="slider" tabindex="0" aria-label="Comment ça va ?" aria-valuemin="0" aria-valuemax="10" aria-valuenow="${n || 0}" aria-valuetext="${n ? n + ' sur 10' : 'Pas encore noté'}"`}>${fixe ? '' : '<span class="aide-note">Glisse pour noter</span>' + NOTES.map((_, i) => `<span data-note="${i + 1}" style="--n:${i + 1}"></span>`).join('')}<span class="bouton">${n || ''}</span></div>`;
 const DESSIN = '<svg class="dessin" viewBox="6 2 12 20" aria-hidden="true"><path d="M7.5 3h9l.3 5.2a4.8 4.8 0 0 1-9.6 0zM12 13v8M8.5 21h7"/></svg>';
 const COCHE = '<span class="rond-coche"><svg viewBox="0 0 20 20" aria-hidden="true"><path pathLength="1" d="M4.5 10.5l3.8 3.8 7.4-8"/></svg></span>';
+const avecCase = () => !LOCAL() || [...jours.values()].some(e => e.coche);
 function vueJour() {
   const e = jours.get(jour) || {}, m = e.musique;
-  return `${tete(e, true)}${e.photo ? '' : `<button class="ajout" data-photo>${PLUS}Photo du jour</button>`}
+  return `${tete(e, true)}${installer()}${e.photo ? '' : `<button class="ajout" data-photo>${PLUS}Photo du jour</button>`}
   <div class="bloc">${m ? `<div class="musique titre">${pochette(m)}${infos(m)}${boutonLire(m)}<button class="rond" data-actions="musique" aria-label="Modifier la musique">${POINTS}</button></div>${ecouter(m)}` : `<button class="ligne-ajout" data-musique><span class="rond">${PLUS}</span>Musique du jour</button>`}</div>
   <div class="humeur"><h2>Comment ça va ?</h2>${curseur(e.note)}</div>
-  <button class="coche" data-coche role="checkbox" aria-label="Case du jour" aria-checked="${!!e.coche}">${DESSIN}${COCHE}</button>
-  <textarea id="texte" data-pour="${jour}" maxlength="5000" rows="4" aria-label="Quelques mots" placeholder="Quelques mots sur ce jour">${esc(e.texte)}</textarea>`;
+  ${avecCase() ? `<button class="coche" data-coche role="checkbox" aria-label="Case du jour" aria-checked="${!!e.coche}">${DESSIN}${COCHE}</button>` : ''}
+  <textarea id="texte" data-pour="${jour}" maxlength="5000" rows="4" aria-label="Quelques mots" placeholder="Quelques mots sur ce jour">${esc(e.texte)}</textarea>${conseil()}`;
 }
 const rempli = e => e && (e.musique || e.photo || e.note || e.coche || e.texte);
 const voisin = (j, sens) => [...jours].filter(([k, e]) => rempli(e) && visible(k) && (sens < 0 ? k < j : k > j && k < auj())).map(x => x[0]).sort().at(sens < 0 ? -1 : 0);
@@ -231,15 +232,30 @@ const p = rempli(e) && j <= auj();
 }
 function vueNotif() {
   if (!('Notification' in window && 'PushManager' in window && 'serviceWorker' in navigator)) return `<p>${IOS ? 'Sur iPhone, ajoute d’abord D365 à l’écran d’accueil (Partager, puis Sur l’écran d’accueil) et ouvre l’app depuis son icône.' : 'Ce navigateur ne permet pas les notifications.'}</p>`;
-  if (!ls.get('mdp')) return '<p>« C’est l’heure », chaque jour à 21h. Connecte d’abord la synchronisation : c’est elle qui envoie la notification.</p>';
   if (Notification.permission === 'denied') return '<p>Les notifications de D365 sont bloquées. Autorise-les dans les réglages de ton appareil.</p>';
   return ls.get('notif') ? '<p>« C’est l’heure », chaque jour à 21h sur cet appareil.</p><div class="rang"><button class="btn" data-notif="essai">Envoyer un essai</button><button class="btn clair" data-notif="retirer">Désactiver</button></div>'
     : '<p>« C’est l’heure », chaque jour à 21h, heure de Paris.</p><button class="btn" data-notif="activer">Activer</button>';
 }
+const LOCAL = () => !ls.get('mdp');   // journal gardé seulement sur cet appareil
+let connexion = false;
+const pluriel = (n, mot) => `${n} ${mot}${n > 1 ? 's' : ''}`, ecart = (a, b) => Math.round((date(b) - date(a)) / 864e5);
 function vueReglages() {
-  return `<div class="reg"><h1 class="grand">Réglages</h1><h2>Synchronisation</h2>${ls.get('mdp') ? `<p id="etat-sync">${esc(etatSync)}</p><div class="rang"><button class="btn" data-sync>Synchroniser</button><button class="btn clair" data-oublier>Déconnecter cet appareil</button></div>` : `<p id="etat-sync">${esc(etatSync || 'Entre le même mot de passe sur chaque appareil pour retrouver ton journal partout.')}</p><form id="connexion"><label>Mot de passe<input class="champ" type="password" name="mdp" autocomplete="current-password" required></label><button class="btn">Connecter</button></form>`}
+  const sauve = ls.get('sauve'), depuis = sauve && ecart(sauve, auj());
+  const sync = LOCAL() ? (connexion ? `<h2>Synchronisation</h2><p id="etat-sync">${esc(etatSync || 'Entre le même mot de passe sur chaque appareil pour retrouver ton journal partout.')}</p><form id="connexion"><label>Mot de passe<input class="champ" type="password" name="mdp" autocomplete="current-password" required></label><button class="btn">Connecter</button></form>` : '<button class="lien discret" data-connexion>J’ai un mot de passe</button>')
+    : `<h2>Synchronisation</h2><p id="etat-sync">${esc(etatSync)}</p><div class="rang"><button class="btn" data-sync>Synchroniser</button><button class="btn clair" data-oublier>Déconnecter cet appareil</button></div>`;
+  const sauvegarde = LOCAL() ? `Ton journal n’existe que sur cet appareil. Exporte-le de temps en temps pour ne rien perdre. ${sauve ? (depuis ? `Dernière sauvegarde il y a ${pluriel(depuis, 'jour')}.` : 'Dernière sauvegarde aujourd’hui.') : 'Aucune sauvegarde pour l’instant.'}` : 'Un fichier avec tes journées et les photos présentes sur cet appareil.';
+  return `<div class="reg"><h1 class="grand">Réglages</h1>${LOCAL() ? '' : sync}
   <h2>Notification</h2>${vueNotif()}
-  <h2>Sauvegarde</h2><p>Un fichier avec tes journées et les photos présentes sur cet appareil.</p><div class="rang"><button class="btn clair" data-exporter>Exporter</button><button class="btn clair" data-importer>Importer</button></div>${essais().length ? `<h2>Essais 2026</h2><p>${essais().length} jour${essais().length > 1 ? 's' : ''} d’essai, déjà caché${essais().length > 1 ? 's' : ''} de l’année. Tu peux les effacer pour de bon.</p><button class="btn clair" data-actions="essais">Effacer les essais 2026</button>` : ''}<p class="version">Version ${VERSION}</p></div>`;
+  <h2>Sauvegarde</h2><p>${sauvegarde}</p><div class="rang"><button class="btn ${LOCAL() ? '' : 'clair'}" data-exporter>Exporter</button><button class="btn clair" data-importer>Importer</button></div>${essais().length ? `<h2>Essais 2026</h2><p>${pluriel(essais().length, 'jour')} d’essai, déjà caché${essais().length > 1 ? 's' : ''} de l’année. Tu peux les effacer pour de bon.</p><button class="btn clair" data-actions="essais">Effacer les essais 2026</button>` : ''}${LOCAL() ? sync : ''}<p class="version">Version ${VERSION}</p></div>`;
+}
+// Journal local : un seul conseil à la fois, au bon moment
+const aInstaller = () => LOCAL() && IOS && !navigator.standalone;
+const installer = () => aInstaller() ? '<div class="conseil"><p>Avant de commencer, touche Partager, puis « Sur l’écran d’accueil ». Ouvre ensuite D365 depuis son icône : ton journal y restera.</p></div>' : '';
+function conseil() {
+  if (!LOCAL() || aInstaller()) return '';
+  const n = [...jours].filter(([j, e]) => rempli(e) && visible(j)).length, sauve = ls.get('sauve'), tard = ls.get('tard');
+  if (n < 7 || (sauve && ecart(sauve, auj()) < 30) || (tard && ecart(tard, auj()) < 7)) return '';
+  return '<div class="conseil"><p>Ton journal n’existe que sur cet appareil. Garde une copie pour ne rien perdre.</p><div class="rang"><button class="btn" data-exporter>Exporter</button><button class="btn clair" data-tard>Plus tard</button></div></div>';
 }
 let chiffresAvant = '';
 function dessiner() {
@@ -345,9 +361,10 @@ async function notif(action) {
 const b64 = b => new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result.split(',')[1]); f.readAsDataURL(new Blob([b])); });
 async function exporter() {
   const photos = {}; for (const [, e] of jours) if (e.photo) { const p = await lire('photos', e.photo.id); if (p) photos[e.photo.id] = await b64(p); }
+  const fait = () => { ls.set('sauve', auj()); dessiner(); };
   const f = new File([JSON.stringify({ d365: 1, jours: Object.fromEntries(jours), photos })], `D365-${auj()}.json`, { type: 'application/json' });
-  if (navigator.canShare?.({ files: [f] }) && matchMedia('(pointer:coarse)').matches) try { return await navigator.share({ files: [f] }); } catch (e) { if (e.name === 'AbortError') return; }
-  const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  if (navigator.canShare?.({ files: [f] }) && matchMedia('(pointer:coarse)').matches) try { await navigator.share({ files: [f] }); return fait(); } catch (e) { if (e.name === 'AbortError') return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; a.click(); fait(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }
 async function importer(f) {
   try {
@@ -387,8 +404,10 @@ document.addEventListener('click', ev => {
   else if ('effacer' in d) effacerEssais();
   else if ('sync' in d) { etatSync = 'Synchronisation…'; dessiner(); synchro(); }
   else if (d.notif) { b.disabled = true; notif(d.notif); }
-  else if ('oublier' in d) (async () => { if (ls.get('notif')) await desabonner().catch(() => {}); ls.set('mdp', null); ls.set('seq', null); etatSync = ''; dessiner(); })();
+  else if ('oublier' in d) (async () => { if (ls.get('notif')) await desabonner().catch(() => {}); ls.set('mdp', null); ls.set('seq', null); etatSync = ''; connexion = false; dessiner(); })();
   else if ('exporter' in d) exporter();
+  else if ('connexion' in d) { connexion = true; dessiner(); $('#connexion input').focus(); }
+  else if ('tard' in d) { ls.set('tard', auj()); dessiner(); }
   else if ('importer' in d) $('#import').click();
 });
 vue.addEventListener('input', e => { const t = e.target; if (t.id === 'texte') { hauteur(t); noter(t.dataset.pour, { texte: t.value.trim() ? t.value : null }, true); } });
@@ -406,6 +425,7 @@ document.addEventListener('submit', async e => {
   try { await appel('jours?depuis=999999999'); }
   catch (x) { ls.set('mdp', null); $('#etat-sync').textContent = x.code ? x.message : 'Le serveur ne répond pas. Vérifie ta connexion, ou que l’API est bien déployée.'; return; }
   i.value = ''; etatSync = 'Synchronisation…';
+  if (ls.get('notif')) abonner().catch(() => {});
   // tout ce que cet appareil contient déjà part aussi
   for (const [j, x] of jours) if (!x.attente) { const y = { ...x, attente: true }; jours.set(j, y); await ecrire('jours', j, y); }
   navigator.storage?.persist?.(); dessiner(); synchro();
@@ -429,9 +449,9 @@ async function majApp() {
 
 try { const b = await base; await new Promise((ok, ko) => { const r = b.transaction('jours').objectStore('jours').openCursor(); r.onsuccess = () => { const c = r.result; if (!c) return ok(); jours.set(c.key, c.value); c.continue(); }; r.onerror = ko; }); }
 catch { dire('Le stockage est bloqué : désactive la navigation privée.'); }
-dessiner(); synchro(); majApp();
+dessiner(); synchro(); majApp(); navigator.storage?.persist?.().catch(() => {});
 if ('serviceWorker' in navigator && isSecureContext) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
   navigator.serviceWorker.addEventListener('message', e => { if (e.data === 'aujourdhui') { $('#recherche').close(); aller('jour', auj()); } });
-  if (ls.get('notif') && ls.get('mdp') && Notification.permission === 'granted') abonner().catch(() => {});   // l'adresse de l'appareil peut changer
+  if (ls.get('notif') && Notification.permission === 'granted') abonner().catch(() => {});   // l'adresse de l'appareil peut changer
 }

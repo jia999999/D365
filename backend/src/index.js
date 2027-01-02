@@ -7,7 +7,7 @@
 import { adresseOk, cles, envoyer, rappel } from './notif.js';
 // PUT /api/effacer { avant: '2027-01-01' } -> supprime définitivement les essais d'avant l'ouverture du journal
 const DEBUT = '2027-01-01', jourParis = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Paris' }).format(new Date(Date.now()));
-const PHOTO_MAX = 1_500_000, JOUR_MAX = 40_000, ESSAIS = 10, PAUSE = 15 * 60, PAGE = 100;
+const PHOTO_MAX = 1_500_000, JOUR_MAX = 40_000, ESSAIS = 10, PAUSE = 15 * 60, PAGE = 100, INVITES = 20;
 const hash = async t => new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)));
 async function allowed(request, env) {
   const h = request.headers.get('Authorization') || '';
@@ -26,6 +26,7 @@ const schema = env => ready ||= env.DB.batch([
   env.DB.prepare('CREATE TABLE IF NOT EXISTS essais (qui TEXT PRIMARY KEY, n INTEGER NOT NULL, debut INTEGER NOT NULL)'),
   env.DB.prepare('CREATE TABLE IF NOT EXISTS reglages (nom TEXT PRIMARY KEY, valeur TEXT NOT NULL)'),
   env.DB.prepare('CREATE TABLE IF NOT EXISTS abonnes (adresse TEXT PRIMARY KEY)'),
+  env.DB.prepare('CREATE TABLE IF NOT EXISTS invites (adresse TEXT PRIMARY KEY)'),
 ]).catch(e => { ready = null; throw e; });
 // L'adresse est gardée sous forme d'empreinte, jamais en clair
 const who = async (request, env) => [...(await hash((request.headers.get('CF-Connecting-IP') || '?') + '|' + env.MOT_DE_PASSE)).slice(0, 12)].map(x => x.toString(16).padStart(2, '0')).join('');
@@ -76,6 +77,25 @@ export default {
       return out({ erreur: 'Aucun catalogue ne répond', apple: code, secours }, 502);
     }
     if (!env.MOT_DE_PASSE) return out({ erreur: 'Le secret MOT_DE_PASSE n’est pas défini' }, 500);
+    // Notification de 21h pour un journal local, sans mot de passe : on ne garde que l'adresse technique de l'appareil
+    if (quoi === 'notif' && !request.headers.get('Authorization')) try {
+      if (!ok) return out({ erreur: 'Requête refusée' }, 403);
+      await schema(env);
+      if (request.method === 'GET') return out({ cle: (await cles(env)).pub });
+      const b = request.method === 'PUT' && await request.json().catch(() => null);
+      if (!b || typeof b.adresse !== 'string' || !adresseOk(b.adresse)) return out({ erreur: 'Adresse de notification refusée' }, 400);
+      const cle = 'n' + await who(request, env), now = Math.floor(Date.now() / 1000), e = await env.DB.prepare('SELECT n, debut FROM essais WHERE qui = ?').bind(cle).first(), recent = e && now - e.debut < PAUSE;
+      if (recent && e.n >= 30) return out({ erreur: 'Trop de demandes, réessaie dans 15 minutes' }, 429);
+      await env.DB.prepare('INSERT INTO essais (qui, n, debut) VALUES (?1, 1, ?2) ON CONFLICT(qui) DO UPDATE SET n = ?3, debut = ?4').bind(cle, now, recent ? e.n + 1 : 1, recent ? e.debut : now).run();
+      const connu = await env.DB.prepare('SELECT 1 AS x FROM invites WHERE adresse = ?').bind(b.adresse).first();
+      if (b.action === 'retirer') await env.DB.prepare('DELETE FROM invites WHERE adresse = ?').bind(b.adresse).run();
+      else if (b.action === 'activer') {
+        if (!connu && (await env.DB.prepare('SELECT COUNT(*) AS n FROM invites').first()).n >= INVITES) return out({ erreur: 'Plus de place pour de nouvelles notifications' }, 409);
+        await env.DB.prepare('INSERT OR IGNORE INTO invites (adresse) VALUES (?)').bind(b.adresse).run();
+      } else if (b.action === 'essai' && connu) return await envoyer(env, b.adresse) ? out({ ok: true }) : out({ erreur: 'La notification n’est pas partie' }, 502);
+      else return out({ erreur: 'Requête refusée' }, 400);
+      return out({ ok: true });
+    } catch (e) { console.error(e); return out({ erreur: 'Erreur de la base' }, 500); }
     if (!request.headers.get('Authorization')) return out({ erreur: 'Mot de passe refusé' }, 401);
     try {
       await schema(env);
@@ -109,7 +129,7 @@ export default {
         if (!b || typeof b.adresse !== 'string' || !adresseOk(b.adresse)) return out({ erreur: 'Adresse de notification refusée' }, 400);
         if (b.action === 'essai') return await envoyer(env, b.adresse) ? out({ ok: true }) : out({ erreur: 'La notification n’est pas partie' }, 502);
         if (b.action === 'activer') await env.DB.prepare('INSERT OR IGNORE INTO abonnes (adresse) VALUES (?)').bind(b.adresse).run();
-        else if (b.action === 'retirer') await env.DB.prepare('DELETE FROM abonnes WHERE adresse = ?').bind(b.adresse).run();
+        else if (b.action === 'retirer') await env.DB.batch(['abonnes', 'invites'].map(t => env.DB.prepare(`DELETE FROM ${t} WHERE adresse = ?`).bind(b.adresse)));
         else return out({ erreur: 'Requête refusée' }, 400);
         return out({ ok: true });
       }

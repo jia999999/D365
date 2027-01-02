@@ -16,6 +16,10 @@ Si une même journée est modifiée sur deux appareils, la modification la plus 
 
 Le journal commence le 1er janvier 2027 (`DEBUT` dans `app.js` et `backend/src/index.js`). Les jours d'avant sont des essais : cachés à partir de cette date, effaçables dans *Réglages*.
 
+## Journal local
+
+Sans mot de passe, le journal reste sur l'appareil. La notification de 21h marche quand même : le serveur ne garde alors que l'adresse technique de l'appareil (20 appareils au plus).
+
 ## Notification
 
 « C'est l'heure », chaque jour à 21h (heure de Paris), à activer dans *Réglages* sur chaque appareil. Le texte est dans `sw.js`, l'heure dans `wrangler.toml` et `backend/src/notif.js`. Sur iPhone : iOS 16.4 ou plus, avec l'app ajoutée à l'écran d'accueil.

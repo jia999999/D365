@@ -22,7 +22,7 @@ export async function envoyer(env, adresse) {
   const jeton = corps + '.' + b64u(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, k, new TextEncoder().encode(corps)));
   const go = () => fetch(adresse, { method: 'POST', headers: { TTL: '7200', Urgency: 'high', Authorization: `vapid t=${jeton}, k=${pub}` } });
   let r = await go(); if (r.status >= 500) r = await go();
-  if (r.status === 404 || r.status === 410) await env.DB.prepare('DELETE FROM abonnes WHERE adresse = ?').bind(adresse).run();   // appareil désabonné
+  if (r.status === 404 || r.status === 410) await env.DB.batch(['abonnes', 'invites'].map(t => env.DB.prepare(`DELETE FROM ${t} WHERE adresse = ?`).bind(adresse)));   // appareil désabonné
   if (!r.ok) console.error('Notification refusée', r.status, await r.text().catch(() => ''));
   return r.ok;
 }
@@ -30,6 +30,6 @@ export async function envoyer(env, adresse) {
 export const estLHeure = t => new Intl.DateTimeFormat('fr-FR', { timeZone: 'Europe/Paris', hour: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(t)).find(p => p.type === 'hour').value === '21';
 export async function rappel(env, t) {
   if (!estLHeure(t)) return;
-  const r = await env.DB.prepare('SELECT adresse FROM abonnes').all();
+  const r = await env.DB.prepare('SELECT adresse FROM abonnes UNION SELECT adresse FROM invites').all();
   await Promise.allSettled(r.results.map(x => envoyer(env, x.adresse)));
 }

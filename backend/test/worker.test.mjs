@@ -81,3 +81,21 @@ test('essais 2026 : effacés pour de bon à partir de 2027, compteur qui ne recu
     assert.equal((await (await h('/api/jours')).json()).jours.length, 1);
   } finally { Date.now = vrai; }
 });
+test('notification d’un journal local : sans mot de passe, limitée, sans accès aux journées', async () => {
+  const e2 = { ...env, DB: fauxD1() }, neuf = (await import('../src/index.js?local')).default, N = (b, mdp, ip = '5', o = 'https://a.fr') => neuf.fetch(new Request('https://x/api/notif', { method: 'PUT', body: JSON.stringify(b), headers: { Origin: o, 'CF-Connecting-IP': ip, ...(mdp ? { Authorization: 'Bearer ' + encodeURIComponent(mdp) } : {}) } }), e2);
+  const A = i => 'https://web.push.apple.com/' + i;
+  assert.equal((await N({ adresse: A(0), action: 'activer' }, null, '5', 'https://b.fr')).status, 403);
+  assert.equal((await N({ adresse: A(0), action: 'essai' })).status, 400);
+  for (let i = 0; i < 20; i++) assert.equal((await N({ adresse: A(i), action: 'activer' })).status, 200);
+  assert.equal((await N({ adresse: A(99), action: 'activer' })).status, 409);
+  assert.equal((await N({ adresse: A(0), action: 'activer' }, env.MOT_DE_PASSE)).status, 200);   // le même appareil, connecté ensuite
+  const vrai = globalThis.fetch, envois = []; globalThis.fetch = async u => { envois.push(u); return new Response(null, { status: u.endsWith('/1') ? 410 : 201 }); };
+  try {
+    const cron = () => neuf.scheduled({ scheduledTime: Date.parse('2027-01-02T20:00:00Z') }, e2);
+    await cron(); assert.equal(envois.length, 20); envois.length = 0;   // aucun doublon
+    await N({ adresse: A(0), action: 'retirer' }, env.MOT_DE_PASSE); await cron(); assert.equal(envois.length, 18);
+  } finally { globalThis.fetch = vrai; }
+  for (let i = 0; i < 12; i++) await N({ adresse: A(2), action: 'activer' });
+  assert.equal((await N({ adresse: A(2), action: 'activer' })).status, 429);
+  assert.equal((await neuf.fetch(new Request('https://x/api/jours', { headers: { Origin: 'https://a.fr' } }), e2)).status, 401);
+});
